@@ -206,49 +206,65 @@ export const bulkAddOrders = async (req, res) => {
       errors: []
     };
 
+    // Fast bulk duplicate check in a single database round-trip
+    const incomingOrderNos = orders.map(o => (o.orderNo || "").trim()).filter(Boolean);
+    const incomingAwbIds = orders.map(o => (o.awbId || "").trim()).filter(Boolean);
+
+    const existingOrders = await Order.find({
+      userId,
+      $or: [
+        { orderNo: { $in: incomingOrderNos } },
+        { awbId: { $in: incomingAwbIds } }
+      ]
+    }).select("orderNo awbId");
+
+    const existingOrderNoSet = new Set(existingOrders.map(o => (o.orderNo || "").trim()).filter(Boolean));
+    const existingAwbIdSet = new Set(existingOrders.map(o => (o.awbId || "").trim()).filter(Boolean));
+    const batchSeenOrderNos = new Set();
+    const batchSeenAwbIds = new Set();
+
+    const ordersToInsert = [];
+
     for (const orderData of orders) {
-      try {
-        const { orderNo, awbId } = orderData;
+      const orderNo = (orderData.orderNo || "").trim();
+      const awbId = (orderData.awbId || "").trim();
 
-        // Check duplicate orderNo for this user
-        if (orderNo && orderNo.trim()) {
-          const existingOrderNo = await Order.findOne({ userId, orderNo: orderNo.trim() });
-          if (existingOrderNo) {
-            results.duplicatesCount++;
-            results.errors.push(`Order ID "${orderNo.trim()}" already exists.`);
-            continue;
-          }
-        }
-
-        // Check duplicate awbId for this user
-        if (awbId && awbId.trim()) {
-          const existingAwbId = await Order.findOne({ userId, awbId: awbId.trim() });
-          if (existingAwbId) {
-            results.duplicatesCount++;
-            results.errors.push(`Tracking ID (AWB) "${awbId.trim()}" already exists.`);
-            continue;
-          }
-        }
-
-        const finalOrderData = { 
-          ...orderData, 
-          userId,
-          shopName: orderData.shopName || "HKC Collection",
-          shopPlatform: orderData.shopPlatform || "Meesho"
-        };
-
-        if (finalOrderData.paymentStatus && finalOrderData.paymentStatus !== "Pending") {
-          finalOrderData.statusChangedAt = new Date();
-          finalOrderData.dispatchStatus = "Dispatched";
-        }
-
-        const order = await Order.create(finalOrderData);
-        results.savedOrders.push(order);
-        results.successCount++;
-      } catch (err) {
-        results.errorsCount++;
-        results.errors.push(err.message);
+      if (orderNo && (existingOrderNoSet.has(orderNo) || batchSeenOrderNos.has(orderNo))) {
+        results.duplicatesCount++;
+        results.errors.push(`Order ID "${orderNo}" already exists.`);
+        continue;
       }
+
+      if (awbId && (existingAwbIdSet.has(awbId) || batchSeenAwbIds.has(awbId))) {
+        results.duplicatesCount++;
+        results.errors.push(`Tracking ID (AWB) "${awbId}" already exists.`);
+        continue;
+      }
+
+      if (orderNo) batchSeenOrderNos.add(orderNo);
+      if (awbId) batchSeenAwbIds.add(awbId);
+
+      const finalOrderData = {
+        ...orderData,
+        userId,
+        orderNo,
+        awbId,
+        shopName: orderData.shopName || "HKC Collection",
+        shopPlatform: orderData.shopPlatform || "Meesho"
+      };
+
+      if (finalOrderData.paymentStatus && finalOrderData.paymentStatus !== "Pending") {
+        finalOrderData.statusChangedAt = new Date();
+        finalOrderData.dispatchStatus = "Dispatched";
+      }
+
+      ordersToInsert.push(finalOrderData);
+    }
+
+    if (ordersToInsert.length > 0) {
+      const inserted = await Order.insertMany(ordersToInsert, { ordered: false });
+      results.successCount = inserted.length;
+      results.savedOrders = inserted;
     }
 
     res.status(201).json({

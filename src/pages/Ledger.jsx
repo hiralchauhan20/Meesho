@@ -1,4 +1,7 @@
 import { useState, useEffect, useMemo, Fragment } from "react";
+import * as pdfjsLib from "pdfjs-dist";
+import pdfWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorker;
 import { useSearchParams } from "react-router-dom";
 import { FaPlus, FaTrash, FaEdit, FaTable, FaFileExport, FaCalendarAlt, FaTruck, FaMapMarkerAlt, FaFileInvoice, FaSearch, FaTimes, FaExclamationTriangle, FaCheckCircle, FaBoxes, FaStore, FaTag, FaExchangeAlt, FaCalculator } from "react-icons/fa";
 import ConfirmModal from "../components/ConfirmModal";
@@ -231,6 +234,10 @@ function Ledger() {
   const [parsedOrders, setParsedOrders] = useState([]);
   const [previewModalOpen, setPreviewModalOpen] = useState(false);
   const [expandedRawText, setExpandedRawText] = useState(null);
+  const [modalSelectedShopFilter, setModalSelectedShopFilter] = useState("ALL");
+  const [modalPage, setModalPage] = useState(1);
+  const [modalPageSize, setModalPageSize] = useState(50);
+  const [batchAssignShop, setBatchAssignShop] = useState("");
   const getStateFromPincode = (pincodeStr) => {
     if (!pincodeStr || typeof pincodeStr !== "string") return null;
     const pin = parseInt(pincodeStr.replace(/\D/g, ""), 10);
@@ -287,21 +294,78 @@ function Ledger() {
     return null;
   };
 
+  // Pre-index product catalog before parsing pages for blazing speed
+  const precomputeProductCatalog = (productsList) => {
+    if (!productsList || productsList.length === 0) return [];
+    const cleanStr = (s) => (s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+    return productsList.map(p => {
+      const pName = p.productName || "";
+      const pLower = pName.toLowerCase();
+      const normPName = cleanStr(pName);
+      const isMegical = /\b(?:megical|magical|magic)\b/i.test(pLower);
+      const isNetBra = /\bnet\b/i.test(pLower);
+      const isAirBra = /\bair\b/i.test(pLower);
+      const isShapewear = /\bshapewear\b/i.test(pLower);
+
+      let packNum = null;
+      const packMatch = pLower.match(/\bpack\s*(?:of)?\s*([1-6])\b/i);
+      if (packMatch) {
+        packNum = parseInt(packMatch[1], 10);
+      } else if (/\b6\s*(?:pk|pcs?)\b/i.test(pLower)) packNum = 6;
+      else if (/\b5\s*(?:pk|pcs?)\b/i.test(pLower)) packNum = 5;
+      else if (/\b4\s*(?:pk|pcs?)\b/i.test(pLower)) packNum = 4;
+      else if (/\b3\s*(?:pk|pcs?)\b/i.test(pLower)) packNum = 3;
+      else if (/\b2\s*(?:pk|pcs?)\b/i.test(pLower)) packNum = 2;
+      else if (/\b1\s*(?:pk|pcs?)\b/i.test(pLower)) packNum = 1;
+
+      const pSizeMatch = pName.match(/\b(28|30|32|34|36|38|40)\s*([ABab])\b/i) || pName.match(/\b(28|30|32|34|36|38|40)([ABab])\b/i);
+      const pSize = pSizeMatch ? `${pSizeMatch[1]}${pSizeMatch[2].toUpperCase()}` : null;
+      
+      const pHasRuby = /\b(?:ruby|ruby\s*red|wine)\b/i.test(pLower);
+      const pHasDarkPink = /\b(?:dark\s*pink|darkpink|dpk)\b/i.test(pLower);
+      const pHasLightPink = /\b(?:light\s*pink|lightpink|lpk)\b/i.test(pLower);
+      const pHasCream = /\b(?:cream|crm|c\s*ream|beige|brige|skin|nude)\b/i.test(pLower);
+      const pHasBlack = /\b(?:black|blk)\b/i.test(pLower);
+      const pHasRed = /\bred\b/i.test(pLower) && !pHasRuby;
+      const tokens = pLower.split(/[^a-z0-9]+/).filter(t => t.length > 1 && !["pack", "of", "the", "and", "in", "bra"].includes(t));
+      return {
+        product: p,
+        pName,
+        pLower,
+        normPName,
+        isMegical,
+        isNetBra,
+        isAirBra,
+        isShapewear,
+        packNum,
+        pSize,
+        pHasRuby,
+        pHasDarkPink,
+        pHasLightPink,
+        pHasCream,
+        pHasBlack,
+        pHasRed,
+        tokens
+      };
+    });
+  };
+
   // Helper matching functions for PDF Label Import
-  const autoMatchProduct = (text, productsList) => {
-    if (!productsList || productsList.length === 0 || !text) return null;
+  const autoMatchProduct = (text, catalogOrProducts) => {
+    if (!catalogOrProducts || catalogOrProducts.length === 0 || !text) return null;
+
+    const catalog = catalogOrProducts[0]?.normPName !== undefined
+      ? catalogOrProducts
+      : precomputeProductCatalog(catalogOrProducts);
 
     const pageLower = text.toLowerCase();
-
-    // Normalize strings (remove all non-alphanumeric)
     const cleanStr = (s) => (s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
     const normPage = cleanStr(pageLower);
 
     // 1. Direct exact match (only if entire normalized string matches)
-    for (const p of productsList) {
-      const normPName = cleanStr(p.productName);
-      if (normPName && normPage === normPName) {
-        return p;
+    for (const item of catalog) {
+      if (item.normPName && normPage === item.normPName) {
+        return item.product;
       }
     }
 
@@ -312,18 +376,17 @@ function Ledger() {
     const isShapewear = /\b(?:shapewear|shape\s*wear|tummy|slimming\s*panties|waist\s*shaper|tucker)\b/i.test(pageLower);
     const isAirBra = !isMegical && !isNetBra && !isShapewear && (/\b(?:air\s*bra|airbra|sports?\s*bra|cotton\s*full\s*coverage)\b/i.test(pageLower) || /\bab\b/i.test(pageLower));
 
-    // (B) Extract Parenthesized / Combo Color Counts (e.g., "(Cream + Cream)", "(Black + Black)", "(Cream + Black)", "(Ruby Red - DarkPink - Red)")
+    // (B) Extract Parenthesized / Combo Color Counts
     const comboColorCounts = {};
     let comboItemCount = 0;
 
     const recognizedColors = [
-      { key: "ruby", regex: /\b(?:ruby|ruby\s*red)\b/i },
+      { key: "ruby", regex: /\b(?:ruby|ruby\s*red|wine)\b/i },
       { key: "darkpink", regex: /\b(?:dark\s*pink|darkpink|dpk)\b/i },
       { key: "lightpink", regex: /\b(?:light\s*pink|lightpink|lpk)\b/i },
-      { key: "cream", regex: /\b(?:cream|crm|c\s*ream)\b/i },
+      { key: "cream", regex: /\b(?:cream|crm|c\s*ream|beige|brige|skin|nude)\b/i },
       { key: "black", regex: /\b(?:black|blk)\b/i },
-      { key: "red", regex: /\b(?:red)\b/i, exclude: /\bruby\b/i },
-      { key: "skin", regex: /\b(?:skin|beige|nude)\b/i },
+      { key: "red", regex: /\b(?:red)\b/i, exclude: /\b(?:ruby|wine)\b/i },
       { key: "white", regex: /\b(?:white)\b/i },
       { key: "grey", regex: /\b(?:grey|gray)\b/i }
     ];
@@ -350,15 +413,15 @@ function Ledger() {
 
     // Direct text fallback for combo patterns like "cream + cream" or "black + black" if not in brackets
     if (!comboItemCount) {
-      if (/\b(?:cream|crm|c\s*ream)\s*\+\s*(?:cream|crm|c\s*ream)\b/i.test(pageLower)) {
+      if (/\b(?:cream|crm|c\s*ream|beige|brige)\s*\+\s*(?:cream|crm|c\s*ream|beige|brige)\b/i.test(pageLower)) {
         comboColorCounts["cream"] = (comboColorCounts["cream"] || 0) + 2;
         comboItemCount = 2;
       } else if (/\b(?:black|blk)\s*\+\s*(?:black|blk)\b/i.test(pageLower)) {
         comboColorCounts["black"] = (comboColorCounts["black"] || 0) + 2;
         comboItemCount = 2;
       } else if (
-        /\b(?:black|blk)\s*(?:\+|and|&)\s*(?:cream|crm|c\s*ream)\b/i.test(pageLower) ||
-        /\b(?:cream|crm|c\s*ream)\s*(?:\+|and|&)\s*(?:black|blk)\b/i.test(pageLower)
+        /\b(?:black|blk)\s*(?:\+|and|&)\s*(?:cream|crm|c\s*ream|beige|brige)\b/i.test(pageLower) ||
+        /\b(?:cream|crm|c\s*ream|beige|brige)\s*(?:\+|and|&)\s*(?:black|blk)\b/i.test(pageLower)
       ) {
         comboColorCounts["black"] = (comboColorCounts["black"] || 0) + 1;
         comboColorCounts["cream"] = (comboColorCounts["cream"] || 0) + 1;
@@ -368,178 +431,154 @@ function Ledger() {
 
     // (C) Pack Count
     let extractedPack = null;
-    if (/\b(?:pack\s*(?:of)?\s*6|6\s*(?:pack|pk|pcs|pc|set))\b/i.test(pageLower) || /\b6pk\b/i.test(pageLower) || /\b6\s*[-_]\s*[a-z]/i.test(pageLower)) {
+    if (/\b(?:pack\s*(?:of)?\s*6|6\s*(?:pack|pk|pcs|pc|set))\b/i.test(pageLower) || /\b6pk\b/i.test(pageLower)) {
       extractedPack = 6;
-    } else if (/\b(?:pack\s*(?:of)?\s*3|3\s*(?:pack|pk|pcs|pc|set))\b/i.test(pageLower) || /\b3pk\b/i.test(pageLower) || /\b3\s*[-_]\s*[a-z]/i.test(pageLower)) {
+    } else if (/\b(?:pack\s*(?:of)?\s*5|5\s*(?:pack|pk|pcs|pc|set))\b/i.test(pageLower) || /\b5pk\b/i.test(pageLower)) {
+      extractedPack = 5;
+    } else if (/\b(?:pack\s*(?:of)?\s*4|4\s*(?:pack|pk|pcs|pc|set))\b/i.test(pageLower) || /\b4pk\b/i.test(pageLower)) {
+      extractedPack = 4;
+    } else if (/\b(?:pack\s*(?:of)?\s*3|3\s*(?:pack|pk|pcs|pc|set))\b/i.test(pageLower) || /\b3pk\b/i.test(pageLower)) {
       extractedPack = 3;
-    } else if (/\b(?:pack\s*(?:of)?\s*2|2\s*(?:pack|pk|pcs|pc|set))\b/i.test(pageLower) || /\b2pk\b/i.test(pageLower) || /\b2\s*[-_]\s*[a-z]/i.test(pageLower)) {
+    } else if (/\b(?:pack\s*(?:of)?\s*2|2\s*(?:pack|pk|pcs|pc|set))\b/i.test(pageLower) || /\b2pk\b/i.test(pageLower)) {
       extractedPack = 2;
-    } else if (comboItemCount >= 2) {
+    } else if (/\b(?:pack\s*(?:of)?\s*1|1\s*(?:pack|pk|pcs|pc|set))\b/i.test(pageLower) || /\b1pk\b/i.test(pageLower)) {
+      extractedPack = 1;
+    } else if (comboItemCount >= 1) {
       extractedPack = comboItemCount;
     }
 
-    // (D) Size & Cup (e.g. 34A, 34B, 32A, 28A, 40B, 36A, 38B)
+    // (D) Size & Cup
     let extractedSize = null;
-    const sizeMatch = pageLower.match(/\b(28|30|32|34|36|38|40)\s*([ab])\b/i) || pageLower.match(/\b(28|30|32|34|36|38|40)([ab])\b/i);
+    const sizeMatch = pageLower.match(/\b(28|30|32|34|36|38|40)\s*([a-d])\b/i) || pageLower.match(/\b(28|30|32|34|36|38|40)([a-d])\b/i);
     if (sizeMatch) {
       extractedSize = `${sizeMatch[1]}${sizeMatch[2].toUpperCase()}`;
+    } else {
+      const explicitSizeMatch = pageLower.match(/\bsize\s*[:\-]?\s*([234][08246])\b/i);
+      if (explicitSizeMatch) {
+        extractedSize = explicitSizeMatch[1];
+      }
     }
 
     // (E) Color clues on page/label
-    const hasRuby = (comboColorCounts["ruby"] || 0) > 0 || /\b(?:ruby|ruby\s*red)\b/i.test(pageLower);
+    const hasRuby = (comboColorCounts["ruby"] || 0) > 0 || /\b(?:ruby|ruby\s*red|wine)\b/i.test(pageLower);
     const hasDarkPink = (comboColorCounts["darkpink"] || 0) > 0 || /\b(?:dark\s*pink|darkpink|dpk)\b/i.test(pageLower);
     const hasLightPink = (comboColorCounts["lightpink"] || 0) > 0 || /\b(?:light\s*pink|lightpink|lpk)\b/i.test(pageLower);
-    const hasCream = (comboColorCounts["cream"] || 0) > 0 || /\b(?:cream|crm|c\s*ream)\b/i.test(pageLower);
+    const hasCream = (comboColorCounts["cream"] || 0) > 0 || /\b(?:cream|crm|c\s*ream|beige|brige|skin|nude)\b/i.test(pageLower);
     const hasBlack = (comboColorCounts["black"] || 0) > 0 || /\b(?:black|blk)\b/i.test(pageLower);
     const hasRed = ((comboColorCounts["red"] || 0) > 0 || /\b(?:red)\b/i.test(pageLower)) && !hasRuby;
 
     const creamCount = comboColorCounts["cream"] || (hasCream ? 1 : 0);
     const blackCount = comboColorCounts["black"] || (hasBlack ? 1 : 0);
 
-    // Score each product in the catalog
+    // Score each precomputed product
     let scoredCandidates = [];
 
-    for (const p of productsList) {
-      const pName = p.productName;
-      const pLower = pName.toLowerCase();
+    for (const item of catalog) {
       let score = 0;
 
       // 1. Check Family
-      const pIsMegical = /\b(?:megical|magical|magic)\b/i.test(pLower);
-      const pIsNetBra = /\bnet\b/i.test(pLower);
-      const pIsAirBra = /\bair\b/i.test(pLower);
-      const pIsShapewear = /\bshapewear\b/i.test(pLower);
-
       if (isMegical) {
-        if (pIsMegical) score += 200;
+        if (item.isMegical) score += 200;
         else score -= 1000;
       } else if (isNetBra) {
-        if (pIsNetBra) score += 200;
+        if (item.isNetBra) score += 200;
         else score -= 1000;
       } else if (isShapewear) {
-        if (pIsShapewear) score += 200;
+        if (item.isShapewear) score += 200;
         else score -= 1000;
       } else if (isAirBra) {
-        if (pIsAirBra) score += 200;
+        if (item.isAirBra) score += 200;
         else score -= 1000;
       }
 
-      // If Net Bra product, but label doesn't mention Net or Cup size (A/B), penalize
-      if (pIsNetBra && !isNetBra && !extractedSize) {
+      if (item.isNetBra && !isNetBra && !extractedSize) {
         score -= 500;
       }
 
-      // 2. Check Pack Count
-      const pPack6 = /\b(?:pack\s*(?:of)?\s*6|6\s*pk|6\s*pcs?)\b/i.test(pLower) || /\b6\b/.test(pLower.replace(/\b(28|30|32|34|36|38|40)[ab]?\b/g, ""));
-      const pPack3 = /\b(?:pack\s*(?:of)?\s*3|3\s*pk|3\s*pcs?)\b/i.test(pLower) || /\b3\b/.test(pLower.replace(/\b(28|30|32|34|36|38|40)[ab]?\b/g, ""));
-      const pPack2 = /\b(?:pack\s*(?:of)?\s*2|2\s*pk|2\s*pcs?)\b/i.test(pLower) || /\b2\b/.test(pLower.replace(/\b(28|30|32|34|36|38|40)[ab]?\b/g, ""));
+      // 2. Net Bra Specific Precision Matching
+      if (isNetBra && item.isNetBra) {
+        if (extractedPack && item.packNum) {
+          if (extractedPack === item.packNum) {
+            score += 350;
+          } else {
+            score -= 800; // Pack count mismatch!
+          }
+        }
 
-      if (extractedPack === 6) {
-        if (pPack6) score += 100;
-        else if (pPack3 || pPack2) score -= 500;
-      } else if (extractedPack === 3) {
-        if (pPack3) score += 100;
-        else if (pPack6 || pPack2) score -= 500;
-      } else if (extractedPack === 2) {
-        if (pPack2) score += 100;
-        else if (pPack6 || pPack3) score -= 500;
+        const labelColors = { ruby: hasRuby, darkpink: hasDarkPink, lightpink: hasLightPink, cream: hasCream, black: hasBlack, red: hasRed };
+        const prodColors = { ruby: item.pHasRuby, darkpink: item.pHasDarkPink, lightpink: item.pHasLightPink, cream: item.pHasCream, black: item.pHasBlack, red: item.pHasRed };
+
+        for (const col of ["ruby", "darkpink", "lightpink", "cream", "black", "red"]) {
+          if (labelColors[col] && prodColors[col]) {
+            score += 150; // Exact color match
+          } else if (!labelColors[col] && prodColors[col]) {
+            score -= 100; // Product has extra color
+          } else if (labelColors[col] && !prodColors[col]) {
+            score -= 250; // Product lacks requested color
+          }
+        }
       }
 
-      // 3. Check Size & Cup
-      const pSizeMatch = pName.match(/\b(28|30|32|34|36|38|40)\s*([ABab])\b/i) || pName.match(/\b(28|30|32|34|36|38|40)([ABab])\b/i);
-      const pSize = pSizeMatch ? `${pSizeMatch[1]}${pSizeMatch[2].toUpperCase()}` : null;
-
-      if (extractedSize) {
-        if (pSize === extractedSize) {
-          score += 200;
-        } else if (pSize) {
-          score -= 1000; // STRICT size mismatch!
+      // 3. General Pack Count check for other items
+      if (!isNetBra) {
+        if (extractedPack === 6) {
+          if (item.packNum === 6) score += 100;
+          else if (item.packNum === 3 || item.packNum === 2) score -= 500;
+        } else if (extractedPack === 3) {
+          if (item.packNum === 3) score += 100;
+          else if (item.packNum === 6 || item.packNum === 2) score -= 500;
+        } else if (extractedPack === 2) {
+          if (item.packNum === 2) score += 100;
+          else if (item.packNum === 6 || item.packNum === 3) score -= 500;
         }
-      } else if (pSize) {
+      }
+
+      // 4. Check Size & Cup
+      if (extractedSize) {
+        if (item.pSize === extractedSize) {
+          score += 200;
+        } else if (item.pSize) {
+          score -= 1000;
+        }
+      } else if (item.pSize) {
         score -= 100;
       }
 
-      // 4. Check Colors on Net Bra & General Items
-      const pHasRuby = /ruby/i.test(pLower);
-      const pHasDarkPink = /dark\s*pink|darkpink/i.test(pLower);
-      const pHasLightPink = /light\s*pink|lightpink/i.test(pLower);
-      const pHasCream = /cream/i.test(pLower);
-      const pHasBlack = /black/i.test(pLower);
-      const pHasRed = /\bred\b/i.test(pLower) && !pHasRuby;
-
-      if (!isShapewear) {
-        if (pHasRuby) {
-          if (hasRuby) score += 100;
-          else score -= 200;
-        }
-        if (pHasDarkPink) {
-          if (hasDarkPink) score += 80;
-          else score -= 150;
-        }
-        if (pHasLightPink) {
-          if (hasLightPink) score += 80;
-          else score -= 150;
-        }
-        if (pHasCream) {
-          if (hasCream) score += 40;
-        }
-        if (pHasBlack) {
-          if (hasBlack) score += 40;
-        }
-        if (pHasRed) {
-          if (hasRed) score += 40;
-          else score -= 100;
-        }
-      }
-
-      // 5. Precise Shapewear Color & Pack Matching (handles Cream+Cream, Black+Black, Black+Cream, etc.)
+      // 5. Precise Shapewear Color & Pack Matching
       if (isShapewear) {
-        const pHasBoth = pHasBlack && pHasCream;
+        const pHasBoth = item.pHasBlack && item.pHasCream;
 
         if (creamCount >= 2 && blackCount === 0) {
-          // Pure Cream Pack of 2 (e.g. Cream + Cream)
-          if (pHasCream && !pHasBlack && pPack2) {
-            score += 600; // Exact match for Shapewear Cream (Pack of 2)
-          } else if (pHasCream && !pHasBlack && !pPack2) {
-            score -= 300; // Penalize single Shapewear Cream
+          if (item.pHasCream && !item.pHasBlack && item.pPack2) {
+            score += 600;
+          } else if (item.pHasCream && !item.pHasBlack && !item.pPack2) {
+            score -= 300;
           } else {
             score -= 1000;
           }
         } else if (blackCount >= 2 && creamCount === 0) {
-          // Pure Black Pack of 2 (e.g. Black + Black)
-          if (pHasBlack && !pHasCream && pPack2) {
-            score += 600; // Exact match for Shapewear Black (Pack of 2)
-          } else if (pHasBlack && !pHasCream && !pPack2) {
-            score -= 300; // Penalize single Shapewear Black
+          if (item.pHasBlack && !item.pHasCream && item.pPack2) {
+            score += 600;
+          } else if (item.pHasBlack && !item.pHasCream && !item.pPack2) {
+            score -= 300;
           } else {
             score -= 1000;
           }
         } else if (creamCount >= 1 && blackCount >= 1) {
-          // Combo of Black and Cream (e.g. Black + Cream, Cream + Black)
           if (pHasBoth) {
-            score += 600; // Exact match for Shapewear Black and Cream (Pack of 2)
+            score += 600;
           } else {
             score -= 800;
           }
         } else if (creamCount === 1 && blackCount === 0) {
-          // Single Cream (Pack of 1)
-          if (pHasCream && !pHasBlack) {
-            if (extractedPack === 2) {
-              score += pPack2 ? 500 : -200;
-            } else {
-              score += pPack2 ? -300 : 500;
-            }
+          if (item.pHasCream && !item.pHasBlack) {
+            score += extractedPack === 2 ? (item.pPack2 ? 500 : -200) : (item.pPack2 ? -300 : 500);
           } else {
             score -= 1000;
           }
         } else if (blackCount === 1 && creamCount === 0) {
-          // Single Black (Pack of 1)
-          if (pHasBlack && !pHasCream) {
-            if (extractedPack === 2) {
-              score += pPack2 ? 500 : -200;
-            } else {
-              score += pPack2 ? -300 : 500;
-            }
+          if (item.pHasBlack && !item.pHasCream) {
+            score += extractedPack === 2 ? (item.pPack2 ? 500 : -200) : (item.pPack2 ? -300 : 500);
           } else {
             score -= 1000;
           }
@@ -547,15 +586,14 @@ function Ledger() {
       }
 
       // General token overlap
-      const tokens = pLower.split(/[^a-z0-9]+/).filter(t => t.length > 1 && !["pack", "of", "the", "and", "in", "bra"].includes(t));
-      for (const tok of tokens) {
+      for (const tok of item.tokens) {
         if (pageLower.includes(tok)) {
           score += 10;
         }
       }
 
       if (score > 50) {
-        scoredCandidates.push({ product: p, score });
+        scoredCandidates.push({ product: item.product, score });
       }
     }
 
@@ -687,33 +725,66 @@ function Ledger() {
     return "Gujarat";
   };
 
-  const extractShopName = (text, shopsList = []) => {
+  const extractShopName = (text = "", shopsList = [], fileName = "") => {
+    // 1. First check if file name directly contains a shop name
+    if (fileName && shopsList && shopsList.length > 0) {
+      const cleanFileName = fileName.toLowerCase().replace(/[^a-z0-9]/g, "");
+      const sortedShops = [...shopsList].sort((a, b) => (b.shopName || "").length - (a.shopName || "").length);
+      for (const s of sortedShops) {
+        if (!s.shopName) continue;
+        const cleanShop = s.shopName.toLowerCase().replace(/[^a-z0-9]/g, "");
+        if (cleanShop.length >= 3 && cleanFileName.includes(cleanShop)) {
+          return s.shopName;
+        }
+      }
+    }
+
+    if (!text) return "";
     const lines = text.split("\n").map(l => l.trim()).filter(Boolean);
 
+    // 2. Search return-to / sold-by lines
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
-      const inlineMatch = line.match(/if\s*undelivered,?\s*return\s*to:?\s*(.+)/i);
+      const inlineMatch = line.match(/(?:if\s*undelivered,?\s*return\s*to|return\s*to|sold\s*by|seller\s*details)[:\s\-]+(.+)/i);
       if (inlineMatch && inlineMatch[1].trim()) {
         const candidate = inlineMatch[1].trim().replace(/^[:\-\s]+/, "").split(/[,;\n]/)[0].trim();
         if (candidate) {
           const matched = shopsList.find(s => (s.shopName || "").toLowerCase() === candidate.toLowerCase());
-          return matched ? matched.shopName : candidate;
+          if (matched) return matched.shopName;
+          const looseMatch = shopsList.find(s => {
+            const sClean = (s.shopName || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+            const cClean = candidate.toLowerCase().replace(/[^a-z0-9]/g, "");
+            return sClean && cClean && (sClean.includes(cClean) || cClean.includes(sClean));
+          });
+          if (looseMatch) return looseMatch.shopName;
+          return candidate;
         }
       }
-      if (/if\s*undelivered,?\s*return\s*to:?/i.test(line) || /^return\s*to:?/i.test(line)) {
+      if (/^(?:if\s*undelivered,?\s*return\s*to|return\s*to|sold\s*by|seller\s*details)[:\s\-]?$/i.test(line)) {
         if (i + 1 < lines.length) {
           const candidate = lines[i + 1].trim().split(/[,;\n]/)[0].trim();
           if (candidate && !candidate.toLowerCase().startsWith("if undelivered") && !candidate.toLowerCase().startsWith("return to")) {
             const matched = shopsList.find(s => (s.shopName || "").toLowerCase() === candidate.toLowerCase());
-            return matched ? matched.shopName : candidate;
+            if (matched) return matched.shopName;
+            const looseMatch = shopsList.find(s => {
+              const sClean = (s.shopName || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+              const cClean = candidate.toLowerCase().replace(/[^a-z0-9]/g, "");
+              return sClean && cClean && (sClean.includes(cClean) || cClean.includes(sClean));
+            });
+            if (looseMatch) return looseMatch.shopName;
+            return candidate;
           }
         }
       }
     }
 
-    for (const s of shopsList) {
+    // 3. Fallback: check if any known shop name is present in label text
+    const sortedShops = [...shopsList].sort((a, b) => (b.shopName || "").length - (a.shopName || "").length);
+    for (const s of sortedShops) {
       if (s.shopName && s.shopName.trim()) {
-        if (text.toLowerCase().includes(s.shopName.toLowerCase().trim())) {
+        const cleanS = s.shopName.toLowerCase().replace(/[^a-z0-9]/g, "");
+        const cleanT = text.toLowerCase().replace(/[^a-z0-9]/g, "");
+        if (cleanS.length >= 3 && cleanT.includes(cleanS)) {
           return s.shopName;
         }
       }
@@ -875,41 +946,112 @@ function Ledger() {
     return new Date().toISOString().slice(0, 10);
   };
 
+  const extractSize = (text) => {
+    if (!text || typeof text !== "string") return "";
+    const cleanText = text.replace(/\r/g, "");
+    const lines = cleanText.split("\n").map(l => l.trim()).filter(Boolean);
+
+    // 1. Explicit Size keyword: "Size: 32", "Size : 32A", "Size:34B", "Size - 36"
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const match = line.match(/\bsize\s*[:\-]?\s*([234][08246])\s*([a-d])?\b/i);
+      if (match) {
+        return `${match[1]}${match[2] ? match[2].toUpperCase() : ""}`;
+      }
+      // "Size" on one line, number on next line
+      if (/^size\s*[:\-]?$/i.test(line) && i + 1 < lines.length) {
+        const nextMatch = lines[i + 1].match(/\b([234][08246])\s*([a-d])?\b/i);
+        if (nextMatch) {
+          return `${nextMatch[1]}${nextMatch[2] ? nextMatch[2].toUpperCase() : ""}`;
+        }
+      }
+    }
+
+    // 2. Chest size with Cup anywhere in text: e.g. 32A, 34B, 36A, 38B, 40A, 28A, 30B
+    const withCupMatch = cleanText.match(/\b(28|30|32|34|36|38|40)\s*([A-Da-d])\b/);
+    if (withCupMatch) {
+      return `${withCupMatch[1]}${withCupMatch[2].toUpperCase()}`;
+    }
+
+    // 3. Size in SKU line: SKU / Item: ...-32 or ..._34
+    for (const line of lines) {
+      if (/sku|item|product|description/i.test(line)) {
+        const skuMatch = line.match(/[_\-\s](28|30|32|34|36|38|40)(?:[_\-\s]|$)/);
+        if (skuMatch) {
+          return skuMatch[1];
+        }
+      }
+    }
+
+    // 4. Any standalone chest size number on its own line: 28, 30, 32, 34, 36, 38, 40
+    for (const line of lines) {
+      const lineMatch = line.match(/\b(28|30|32|34|36|38|40)\b/);
+      if (lineMatch) {
+        const noSpaces = line.replace(/\s+/g, "");
+        if (!/^\d{6}$/.test(noSpaces) && !/3\d{14,}/.test(noSpaces)) {
+          return lineMatch[1];
+        }
+      }
+    }
+
+    return "";
+  };
+
   const handlePdfUpload = async (e) => {
     const files = Array.from(e.target.files);
     if (files.length === 0) return;
 
     setPdfParsing(true);
-    setPdfProgress("Loading PDF.js extraction library...");
+    setPdfProgress(`Preparing ${files.length} PDF file(s) for extraction...`);
+
+    // Allow UI to render the progress state
+    await new Promise(r => setTimeout(r, 20));
 
     try {
-      const pdfjsLib = await new Promise((resolve, reject) => {
-        if (window.pdfjsLib) {
-          resolve(window.pdfjsLib);
-          return;
-        }
-        const script = document.createElement("script");
-        script.src = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js";
-        script.onload = () => {
-          window.pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
-          resolve(window.pdfjsLib);
-        };
-        script.onerror = (err) => reject(new Error("Failed to load PDF extraction library. Check your internet connection."));
-        document.head.appendChild(script);
-      });
-
       const parsedRows = [];
-      let detectedShopFromPdf = "";
+      const precomputedCatalog = precomputeProductCatalog(products);
 
-      for (let fIdx = 0; fIdx < files.length; fIdx++) {
+      // Pre-build sets for O(1) instantaneous duplicate checks
+      const existingOrderNos = new Set(orders.map(o => (o.orderNo || "").trim()).filter(Boolean));
+      const existingAwbIds = new Set(orders.map(o => (o.awbId || "").trim()).filter(Boolean));
+      const currentBatchOrderNos = new Set();
+      const currentBatchAwbIds = new Set();
+
+      const totalFiles = files.length;
+      let totalPagesScanned = 0;
+
+      for (let fIdx = 0; fIdx < totalFiles; fIdx++) {
         const file = files[fIdx];
-        setPdfProgress(`Reading file ${fIdx + 1} of ${files.length} (${file.name})...`);
-        const arrayBuffer = await file.arrayBuffer();
-        const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+        let fileShop = extractShopName("", shops, file.name);
+
+        setPdfProgress(`Reading File ${fIdx + 1} of ${totalFiles} (${file.name})... [${parsedRows.length} labels found]`);
+
+        let arrayBuffer;
+        try {
+          arrayBuffer = await file.arrayBuffer();
+        } catch (err) {
+          console.error(`Failed to read buffer: ${file.name}`, err);
+          continue;
+        }
+
+        let pdf;
+        try {
+          pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+        } catch (err) {
+          console.error(`Failed to parse PDF: ${file.name}`, err);
+          continue;
+        }
+
         const totalPages = pdf.numPages;
+        totalPagesScanned += totalPages;
 
         for (let i = 1; i <= totalPages; i++) {
-          setPdfProgress(`File ${fIdx + 1}/${files.length}: page ${i} of ${totalPages}...`);
+          if (i === 1 || i % 8 === 0 || i === totalPages) {
+            setPdfProgress(`File ${fIdx + 1}/${totalFiles} (${file.name}): page ${i}/${totalPages} — Extracted ${parsedRows.length} orders...`);
+            // Yield execution to keep the browser responsive for 100+ files
+            await new Promise(r => setTimeout(r, 0));
+          }
+
           const page = await pdf.getPage(i);
           const textContent = await page.getTextContent();
           const textItems = textContent.items.map(item => item.str);
@@ -917,12 +1059,18 @@ function Ledger() {
 
           if (!pageText.trim()) continue;
 
-          if (!detectedShopFromPdf) {
-            const detected = extractShopName(pageText, shops);
-            if (detected) {
-              detectedShopFromPdf = detected;
-            }
+          // Check shop name on this page / file
+          let pageShop = extractShopName(pageText, shops, file.name);
+          if (pageShop) {
+            if (!fileShop) fileShop = pageShop;
+          } else if (fileShop) {
+            pageShop = fileShop;
+          } else {
+            pageShop = pdfSelectedShop || (shops[0] ? shops[0].shopName : "HKC Collection");
           }
+
+          const matchedShopObj = shops.find(s => (s.shopName || "").toLowerCase() === (pageShop || "").toLowerCase());
+          const pagePlatform = matchedShopObj ? (matchedShopObj.platform || "Meesho") : "Meesho";
 
           const orderNoMatch = extractOrderNo(pageText);
           const courier = extractCourierPartner(pageText);
@@ -930,28 +1078,42 @@ function Ledger() {
           const state = extractCustomerState(pageText, INDIA_STATES);
           const qty = extractQuantity(pageText);
           const dateMatch = extractOrderDate(pageText);
+          const sizeMatch = extractSize(pageText);
 
-          const matchedP = autoMatchProduct(pageText, products);
+          const matchedP = autoMatchProduct(pageText, precomputedCatalog);
 
-          const isDuplicateInCurrentUpload = orderNoMatch && parsedRows.some(row => row.orderNo && row.orderNo.trim() === orderNoMatch.trim());
-          const isAwbDuplicateInCurrentUpload = awbIdMatch && parsedRows.some(row => row.awbId && row.awbId.trim() === awbIdMatch.trim());
+          let finalProductName = matchedP ? matchedP.productName : "";
+          if (matchedP && sizeMatch) {
+            const isNet = /\bnet\b/i.test(matchedP.productName);
+            if (isNet && !matchedP.productName.includes(sizeMatch)) {
+              finalProductName = `${matchedP.productName} ${sizeMatch}`;
+            }
+          }
 
-          const isDuplicateOrder = (orderNoMatch && orders.some(o => o.orderNo && o.orderNo.trim() === orderNoMatch.trim())) || isDuplicateInCurrentUpload;
-          const isDuplicateAwb = (awbIdMatch && orders.some(o => o.awbId && o.awbId.trim() === awbIdMatch.trim())) || isAwbDuplicateInCurrentUpload;
+          const isDuplicateInCurrentUpload = (orderNoMatch && currentBatchOrderNos.has(orderNoMatch.trim())) ||
+                                             (awbIdMatch && currentBatchAwbIds.has(awbIdMatch.trim()));
+          const isDuplicateOrder = orderNoMatch && (existingOrderNos.has(orderNoMatch.trim()) || currentBatchOrderNos.has(orderNoMatch.trim()));
+          const isDuplicateAwb = awbIdMatch && (existingAwbIds.has(awbIdMatch.trim()) || currentBatchAwbIds.has(awbIdMatch.trim()));
+
+          if (orderNoMatch) currentBatchOrderNos.add(orderNoMatch.trim());
+          if (awbIdMatch) currentBatchAwbIds.add(awbIdMatch.trim());
 
           parsedRows.push({
             tempId: `parsed-${fIdx}-${i}-${Date.now()}-${Math.random()}`,
             pageNum: i,
             fileName: file.name,
+            shopName: pageShop,
+            shopPlatform: pagePlatform,
             date: dateMatch,
             orderNo: orderNoMatch,
             awbId: awbIdMatch,
             courierPartner: courier,
             customerState: state,
+            size: sizeMatch,
             quantity: String(qty),
             gst: matchedP ? String(matchedP.gst) : "18",
             productId: matchedP ? matchedP._id : "",
-            productName: matchedP ? matchedP.productName : "",
+            productName: finalProductName,
             purchasePrice: matchedP ? String(matchedP.purchasePrice) : "",
             sellingPrice: matchedP ? String(matchedP.sellingPrice) : "",
             pageText: pageText,
@@ -971,15 +1133,9 @@ function Ledger() {
         throw new Error("Could not find any readable text/shipping labels in the selected PDF files. Please ensure they are standard digital Meesho shipping label PDFs.");
       }
 
-      if (detectedShopFromPdf) {
-        setPdfSelectedShop(detectedShopFromPdf);
-        const matched = shops.find(s => s.shopName.toLowerCase() === detectedShopFromPdf.toLowerCase());
-        if (matched) {
-          setPdfSelectedPlatform(matched.platform || "Meesho");
-        }
-      }
-
       setParsedOrders(parsedRows);
+      setModalSelectedShopFilter("ALL");
+      setModalPage(1);
       setPreviewModalOpen(true);
     } catch (err) {
       showAlert(err.message, "Parsing Error");
@@ -994,10 +1150,14 @@ function Ledger() {
     const matchedP = products.find(p => p._id === pId);
     setParsedOrders(prev => prev.map(item => {
       if (item.tempId === tempId) {
+        let finalPName = matchedP ? matchedP.productName : "";
+        if (matchedP && item.size && /\bnet\b/i.test(matchedP.productName) && !matchedP.productName.includes(item.size)) {
+          finalPName = `${matchedP.productName} ${item.size}`;
+        }
         return {
           ...item,
           productId: pId,
-          productName: matchedP ? matchedP.productName : "",
+          productName: finalPName,
           purchasePrice: matchedP ? String(matchedP.purchasePrice) : "",
           sellingPrice: matchedP ? String(matchedP.sellingPrice) : "",
           gst: matchedP ? String(matchedP.gst) : "18"
@@ -1011,6 +1171,10 @@ function Ledger() {
     setParsedOrders(prev => prev.map(item => {
       if (item.tempId === tempId) {
         const updated = { ...item, [field]: value };
+        if (field === "shopName") {
+          const matched = shops.find(s => s.shopName.toLowerCase() === value.toLowerCase());
+          if (matched) updated.shopPlatform = matched.platform || "Meesho";
+        }
         if (field === "orderNo" || field === "awbId") {
           const checkOrderNo = field === "orderNo" ? value : item.orderNo;
           const checkAwbId = field === "awbId" ? value : item.awbId;
@@ -1031,6 +1195,23 @@ function Ledger() {
     }));
   };
 
+  const handleBatchAssignShop = (targetShopName) => {
+    if (!targetShopName) return;
+    const matched = shops.find(s => s.shopName.toLowerCase() === targetShopName.toLowerCase());
+    const matchedPlatform = matched ? (matched.platform || "Meesho") : "Meesho";
+
+    setParsedOrders(prev => prev.map(item => {
+      if (modalSelectedShopFilter === "ALL" || item.shopName === modalSelectedShopFilter) {
+        return {
+          ...item,
+          shopName: targetShopName,
+          shopPlatform: matchedPlatform
+        };
+      }
+      return item;
+    }));
+  };
+
   const handleRemoveParsedRow = (tempId) => {
     setParsedOrders(prev => prev.filter(item => item.tempId !== tempId));
   };
@@ -1043,35 +1224,33 @@ function Ledger() {
     }
 
     setPdfParsing(true);
-    setPdfProgress(`Saving ${validOrders.length} orders...`);
-
-    const targetShop = shops.find(s =>
-      s.shopName.toLowerCase() === (pdfSelectedShop || "").toLowerCase() &&
-      (s.platform || "Meesho").toLowerCase() === (pdfSelectedPlatform || "Meesho").toLowerCase()
-    ) || shops.find(s => s.shopName.toLowerCase() === (pdfSelectedShop || "").toLowerCase());
-    const targetPlatform = pdfSelectedPlatform || (targetShop ? targetShop.platform : "Meesho");
+    setPdfProgress(`Saving ${validOrders.length} orders across their respective shops...`);
 
     try {
       const payload = {
-        orders: validOrders.map(item => ({
-          date: item.date,
-          shopName: pdfSelectedShop || "HKC Collection",
-          shopPlatform: targetPlatform,
-          orderNo: item.orderNo.trim(),
-          awbId: item.awbId.trim(),
-          courierPartner: item.courierPartner,
-          customerState: item.customerState,
-          productId: item.productId,
-          productName: item.productName,
-          purchasePrice: Number(item.purchasePrice),
-          sellingPrice: Number(item.sellingPrice),
-          quantity: Number(item.quantity),
-          gst: Number(item.gst),
-          paymentStatus: "Pending",
-          dispatchStatus: "Dispatched",
-          claimStatus: "No Claim",
-          claimAmount: 0
-        }))
+        orders: validOrders.map(item => {
+          const matchedShop = shops.find(s => s.shopName.toLowerCase() === (item.shopName || "").toLowerCase());
+          const targetPlatform = item.shopPlatform || (matchedShop ? matchedShop.platform : "Meesho");
+          return {
+            date: item.date,
+            shopName: item.shopName || (matchedShop ? matchedShop.shopName : "HKC Collection"),
+            shopPlatform: targetPlatform,
+            orderNo: item.orderNo.trim(),
+            awbId: item.awbId.trim(),
+            courierPartner: item.courierPartner,
+            customerState: item.customerState,
+            productId: item.productId,
+            productName: item.productName,
+            purchasePrice: Number(item.purchasePrice),
+            sellingPrice: Number(item.sellingPrice),
+            quantity: Number(item.quantity),
+            gst: Number(item.gst),
+            paymentStatus: "Pending",
+            dispatchStatus: "Dispatched",
+            claimStatus: "No Claim",
+            claimAmount: 0
+          };
+        })
       };
 
       const res = await fetch(`${API_URL}/api/orders/bulk-add`, {
@@ -3056,343 +3235,556 @@ function Ledger() {
       )}
 
       {/* PDF Parsed Orders Preview Modal */}
-      {previewModalOpen && (
-        <div style={{
-          position: "fixed",
-          left: 0,
-          top: 0,
-          right: 0,
-          bottom: 0,
-          backgroundColor: "rgba(15, 23, 42, 0.8)",
-          backdropFilter: "blur(8px)",
-          display: "flex",
-          justifyContent: "center",
-          alignItems: "center",
-          zIndex: 1000,
-          padding: "20px"
-        }}>
+      {previewModalOpen && (() => {
+        const shopCounts = {};
+        parsedOrders.forEach(o => {
+          const s = o.shopName || "Unassigned";
+          shopCounts[s] = (shopCounts[s] || 0) + 1;
+        });
+        const shopKeys = Object.keys(shopCounts);
+
+        const filtered = modalSelectedShopFilter === "ALL"
+          ? parsedOrders
+          : parsedOrders.filter(o => (o.shopName || "Unassigned") === modalSelectedShopFilter);
+
+        const totalModalPages = Math.max(1, Math.ceil(filtered.length / modalPageSize));
+        const safePage = Math.min(modalPage, totalModalPages);
+        const startIndex = (safePage - 1) * modalPageSize;
+        const pageItems = filtered.slice(startIndex, startIndex + modalPageSize);
+
+        const totalValid = parsedOrders.filter(item => !item.isDuplicate && item.productId).length;
+
+        return (
           <div style={{
-            width: "100%",
-            maxWidth: "1100px",
-            maxHeight: "90vh",
-            background: "var(--bg-secondary)",
-            border: "1px solid var(--border-color)",
-            borderRadius: "12px",
+            position: "fixed",
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+            backgroundColor: "rgba(15, 23, 42, 0.8)",
+            backdropFilter: "blur(8px)",
             display: "flex",
-            flexDirection: "column",
-            boxShadow: "var(--glass-shadow)",
-            overflow: "hidden"
+            justifyContent: "center",
+            alignItems: "center",
+            zIndex: 1000,
+            padding: "20px"
           }}>
-            {/* Header */}
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "20px", borderBottom: "1px solid var(--border-color)" }}>
-              <div>
-                <h3 style={{ fontSize: "18px", fontWeight: "700", color: "var(--text-primary)", display: "flex", alignItems: "center", gap: "8px" }}>
-                  <FaFileInvoice /> Review Extracted Orders ({parsedOrders.length})
-                </h3>
-                <p style={{ color: "var(--text-secondary)", fontSize: "12px", marginTop: "4px" }}>
-                  We scanned the PDF labels and filled the fields. Please check product matches and select correct products where unmatched.
-                </p>
-              </div>
-              <button
-                onClick={() => { setPreviewModalOpen(false); setParsedOrders([]); }}
-                style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", fontSize: "16px" }}
-              >
-                <FaTimes />
-              </button>
-            </div>
-
-            {/* Shop Batch Assignment Toolbar */}
             <div style={{
-              padding: "12px 20px",
-              background: "rgba(99, 102, 241, 0.08)",
-              borderBottom: "1px solid var(--border-color)",
+              width: "100%",
+              maxWidth: "1280px",
+              maxHeight: "92vh",
+              background: "var(--bg-secondary)",
+              border: "1px solid var(--border-color)",
+              borderRadius: "16px",
               display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              flexWrap: "wrap",
-              gap: "12px"
+              flexDirection: "column",
+              boxShadow: "0 20px 50px rgba(0, 0, 0, 0.4)",
+              overflow: "hidden"
             }}>
-              <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                <FaStore style={{ color: "var(--primary)" }} />
-                <span style={{ fontSize: "13px", fontWeight: "600", color: "var(--text-primary)" }}>
-                  Assign this Batch to Shop:
-                </span>
-                <select
-                  value={pdfSelectedPlatform ? `${pdfSelectedShop}|||${pdfSelectedPlatform}` : pdfSelectedShop}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    if (val.includes("|||")) {
-                      const [sName, sPlat] = val.split("|||");
-                      setPdfSelectedShop(sName);
-                      setPdfSelectedPlatform(sPlat);
-                    } else {
-                      setPdfSelectedShop(val);
-                      const matched = shops.find(s => s.shopName.toLowerCase() === val.toLowerCase());
-                      if (matched) setPdfSelectedPlatform(matched.platform || "Meesho");
-                    }
-                  }}
-                  style={{
-                    padding: "6px 12px",
-                    borderRadius: "8px",
-                    fontSize: "13px",
-                    fontWeight: "600",
-                    background: "var(--bg-primary)",
-                    border: "1px solid var(--border-color)",
-                    color: "var(--text-primary)"
-                  }}
+              {/* Header */}
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "18px 24px", borderBottom: "1px solid var(--border-color)" }}>
+                <div>
+                  <h3 style={{ fontSize: "18px", fontWeight: "700", color: "var(--text-primary)", display: "flex", alignItems: "center", gap: "10px" }}>
+                    <FaFileInvoice style={{ color: "var(--primary)" }} /> Review Extracted Orders ({parsedOrders.length} labels across {shopKeys.length} shop{shopKeys.length > 1 ? 's' : ''})
+                  </h3>
+                  <p style={{ color: "var(--text-secondary)", fontSize: "12px", marginTop: "4px" }}>
+                    Labels have been automatically separated by shop/store. Review matching products and adjust shops if necessary.
+                  </p>
+                </div>
+                <button
+                  onClick={() => { setPreviewModalOpen(false); setParsedOrders([]); }}
+                  style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", fontSize: "18px", padding: "4px" }}
                 >
-                  {shops.map(s => (
-                    <option key={s._id} value={`${s.shopName}|||${s.platform}`}>
-                      {s.shopName} ({s.platform})
-                    </option>
-                  ))}
-                  {pdfSelectedShop && !shops.some(s => s.shopName === pdfSelectedShop && (s.platform || "Meesho") === pdfSelectedPlatform) && (
-                    <option value={`${pdfSelectedShop}|||${pdfSelectedPlatform}`}>{pdfSelectedShop} ({pdfSelectedPlatform})</option>
-                  )}
-                </select>
+                  <FaTimes />
+                </button>
               </div>
-            </div>
 
-            {/* Scrollable Content */}
-            <div style={{ padding: "20px", overflowY: "auto", flex: 1 }}>
-              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "13px" }}>
-                <thead>
-                  <tr style={{ borderBottom: "1px solid var(--border-color)", textTransform: "uppercase", fontSize: "11px", color: "var(--text-secondary)" }}>
-                    <th style={{ padding: "10px 8px", textAlign: "left", width: "110px" }}>File / Page</th>
-                    <th style={{ padding: "10px 8px", textAlign: "left", width: "125px" }}>Date</th>
-                    <th style={{ padding: "10px 8px", textAlign: "left", width: "140px" }}>Order ID</th>
-                    <th style={{ padding: "10px 8px", textAlign: "left", width: "130px" }}>AWB ID</th>
-                    <th style={{ padding: "10px 8px", textAlign: "left", width: "100px" }}>Courier</th>
-                    <th style={{ padding: "10px 8px", textAlign: "left", width: "120px" }}>State</th>
-                    <th style={{ padding: "10px 8px", textAlign: "left" }}>Product Match (Select correct product)</th>
-                    <th style={{ padding: "10px 8px", textAlign: "center", width: "55px" }}>Qty</th>
-                    <th style={{ padding: "10px 8px", textAlign: "center", width: "70px" }}>Status</th>
-                    <th style={{ padding: "10px 8px", textAlign: "center", width: "50px" }}></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {parsedOrders.map((item) => (
-                    <Fragment key={item.tempId}>
-                      <tr
-                        style={{
-                          borderBottom: "1px solid var(--border-color)",
-                          background: item.isDuplicate ? "rgba(239, 68, 68, 0.05)" : "transparent"
-                        }}
-                      >
-                        <td style={{ padding: "10px 8px", textAlign: "left", color: "var(--text-muted)", fontSize: "11px" }}>{item.fileName ? `${item.fileName} (p.${item.pageNum})` : item.pageNum}</td>
-                        <td style={{ padding: "6px 8px" }}>
-                          <input
-                            type="date"
-                            value={item.date || ""}
-                            onChange={(e) => handleParsedFieldChange(item.tempId, "date", e.target.value)}
-                            style={{ height: "34px", fontSize: "12px", padding: "4px 8px", width: "100%", background: "var(--bg-primary)", border: "1px solid var(--border-color)", borderRadius: "4px", color: "var(--text-primary)" }}
-                          />
-                        </td>
-                        <td style={{ padding: "6px 8px" }}>
-                          <input
-                            type="text"
-                            value={item.orderNo}
-                            onChange={(e) => handleParsedFieldChange(item.tempId, "orderNo", e.target.value)}
-                            style={{ height: "34px", fontSize: "13px", padding: "4px 8px", width: "100%", background: "var(--bg-primary)", border: "1px solid var(--border-color)", borderRadius: "4px", color: "var(--text-primary)" }}
-                          />
-                        </td>
-                        <td style={{ padding: "6px 8px" }}>
-                          <input
-                            type="text"
-                            value={item.awbId}
-                            onChange={(e) => handleParsedFieldChange(item.tempId, "awbId", e.target.value)}
-                            style={{ height: "34px", fontSize: "13px", padding: "4px 8px", width: "100%", background: "var(--bg-primary)", border: "1px solid var(--border-color)", borderRadius: "4px", color: "var(--text-primary)" }}
-                          />
-                        </td>
-                        <td style={{ padding: "6px 8px" }}>
-                          <select
-                            value={item.courierPartner}
-                            onChange={(e) => handleParsedFieldChange(item.tempId, "courierPartner", e.target.value)}
-                            style={{ height: "34px", fontSize: "13px", padding: "4px 8px", width: "100%", background: "var(--bg-primary)", border: "1px solid var(--border-color)", borderRadius: "4px", color: "var(--text-primary)" }}
-                          >
-                            {courierList.map(c => (
-                              <option key={c} value={c}>{c}</option>
-                            ))}
-                          </select>
-                        </td>
-                        <td style={{ padding: "6px 8px" }}>
-                          <select
-                            value={item.customerState}
-                            onChange={(e) => handleParsedFieldChange(item.tempId, "customerState", e.target.value)}
-                            style={{ height: "34px", fontSize: "13px", padding: "4px 8px", width: "100%", background: "var(--bg-primary)", border: "1px solid var(--border-color)", borderRadius: "4px", color: "var(--text-primary)" }}
-                          >
-                            {INDIA_STATES.map(s => <option key={s} value={s}>{s}</option>)}
-                          </select>
-                        </td>
-                        <td style={{ padding: "6px 8px" }}>
-                          <select
-                            value={item.productId}
-                            onChange={(e) => handleParsedProductChange(item.tempId, e.target.value)}
-                            style={{
-                              height: "34px",
-                              fontSize: "13px",
-                              padding: "4px 8px",
-                              width: "100%",
-                              background: !item.productId ? "rgba(245, 158, 11, 0.05)" : "var(--bg-primary)",
-                              borderColor: !item.productId ? "var(--warning)" : "var(--border-color)",
-                              borderWidth: "1px",
-                              borderStyle: "solid",
-                              borderRadius: "4px",
-                              color: "var(--text-primary)"
-                            }}
-                          >
-                            <option value="">-- UNMATCHED (Please Select) --</option>
-                            {products.map(p => (
-                              <option key={p._id} value={p._id}>{p.productName} (Buy: ₹{p.purchasePrice} | Sell: ₹{p.sellingPrice})</option>
-                            ))}
-                          </select>
-                        </td>
-                        <td style={{ padding: "6px 8px" }}>
-                          <input
-                            type="number"
-                            min="1"
-                            value={item.quantity}
-                            onChange={(e) => handleParsedFieldChange(item.tempId, "quantity", e.target.value)}
-                            style={{ height: "34px", fontSize: "13px", padding: "4px 8px", width: "100%", textAlign: "center", background: "var(--bg-primary)", border: "1px solid var(--border-color)", borderRadius: "4px", color: "var(--text-primary)" }}
-                          />
-                        </td>
-                        <td style={{ padding: "10px 8px", textAlign: "center" }}>
-                          {item.isDuplicate ? (
-                            <span
-                              title={item.duplicateReason}
-                              style={{
-                                background: "rgba(239, 68, 68, 0.15)",
-                                color: "var(--danger)",
-                                padding: "2px 6px",
-                                borderRadius: "4px",
-                                fontSize: "10px",
-                                fontWeight: "bold",
-                                display: "inline-block",
-                                maxWidth: "80px",
-                                overflow: "hidden",
-                                textOverflow: "ellipsis",
-                                whiteSpace: "nowrap"
-                              }}
-                            >
-                              Duplicate
-                            </span>
-                          ) : !item.productId ? (
-                            <span
-                              style={{
-                                background: "rgba(245, 158, 11, 0.15)",
-                                color: "#b45309",
-                                padding: "2px 6px",
-                                borderRadius: "4px",
-                                fontSize: "10px",
-                                fontWeight: "bold",
-                                display: "inline-block"
-                              }}
-                            >
-                              No Product
-                            </span>
-                          ) : (
-                            <span
-                              style={{
-                                background: "rgba(34, 197, 94, 0.15)",
-                                color: "var(--success)",
-                                padding: "2px 6px",
-                                borderRadius: "4px",
-                                fontSize: "10px",
-                                fontWeight: "bold",
-                                display: "inline-block"
-                              }}
-                            >
-                              Ready
-                            </span>
-                          )}
-                        </td>
-                        <td style={{ padding: "6px 8px", textAlign: "center" }}>
-                          <div style={{ display: "inline-flex", gap: "8px" }}>
-                            <button
-                              type="button"
-                              onClick={() => setExpandedRawText(expandedRawText === item.tempId ? null : item.tempId)}
-                              style={{
-                                background: "none",
-                                border: "none",
-                                color: expandedRawText === item.tempId ? "var(--primary)" : "var(--text-muted)",
-                                cursor: "pointer",
-                                padding: "4px"
-                              }}
-                              title="View Extracted Text"
-                            >
-                              <FaSearch size={12} />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveParsedRow(item.tempId)}
-                              style={{ background: "none", border: "none", color: "var(--danger)", cursor: "pointer", padding: "4px" }}
-                              title="Remove label page"
-                            >
-                              <FaTrash size={12} />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                      {expandedRawText === item.tempId && (
-                        <tr style={{ background: "rgba(255, 255, 255, 0.02)" }}>
-                          <td colSpan="10" style={{ padding: "12px 20px" }}>
-                            <div style={{ fontSize: "11px", color: "var(--text-muted)", marginBottom: "6px", fontWeight: "bold" }}>
-                              RAW TEXT EXTRACTED FROM FILE: {item.fileName || 'N/A'} (PAGE {item.pageNum}):
+              {/* Shop Filter Pills & Batch Toolbar */}
+              <div style={{
+                padding: "12px 24px",
+                background: "rgba(99, 102, 241, 0.05)",
+                borderBottom: "1px solid var(--border-color)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                flexWrap: "wrap",
+                gap: "12px"
+              }}>
+                {/* Shop Filter Tabs */}
+                <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                  <span style={{ fontSize: "12px", fontWeight: "700", color: "var(--text-secondary)", marginRight: "4px" }}>
+                    Shop Filter:
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => { setModalSelectedShopFilter("ALL"); setModalPage(1); }}
+                    style={{
+                      padding: "4px 12px",
+                      borderRadius: "20px",
+                      fontSize: "12px",
+                      fontWeight: "600",
+                      cursor: "pointer",
+                      border: modalSelectedShopFilter === "ALL" ? "1px solid var(--primary)" : "1px solid var(--border-color)",
+                      background: modalSelectedShopFilter === "ALL" ? "var(--primary)" : "var(--bg-primary)",
+                      color: modalSelectedShopFilter === "ALL" ? "#fff" : "var(--text-primary)",
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "6px"
+                    }}
+                  >
+                    <span>All Stores</span>
+                    <span style={{
+                      fontSize: "10px",
+                      padding: "1px 6px",
+                      borderRadius: "10px",
+                      background: modalSelectedShopFilter === "ALL" ? "rgba(255,255,255,0.25)" : "var(--bg-secondary)"
+                    }}>
+                      {parsedOrders.length}
+                    </span>
+                  </button>
+                  {shopKeys.map(sName => (
+                    <button
+                      key={sName}
+                      type="button"
+                      onClick={() => { setModalSelectedShopFilter(sName); setModalPage(1); }}
+                      style={{
+                        padding: "4px 12px",
+                        borderRadius: "20px",
+                        fontSize: "12px",
+                        fontWeight: "600",
+                        cursor: "pointer",
+                        border: modalSelectedShopFilter === sName ? "1px solid var(--primary)" : "1px solid var(--border-color)",
+                        background: modalSelectedShopFilter === sName ? "var(--primary)" : "var(--bg-primary)",
+                        color: modalSelectedShopFilter === sName ? "#fff" : "var(--text-primary)",
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "6px"
+                      }}
+                    >
+                      <FaStore size={11} />
+                      <span>{sName}</span>
+                      <span style={{
+                        fontSize: "10px",
+                        padding: "1px 6px",
+                        borderRadius: "10px",
+                        background: modalSelectedShopFilter === sName ? "rgba(255,255,255,0.25)" : "var(--bg-secondary)"
+                      }}>
+                        {shopCounts[sName]}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+
+                {/* Batch Re-assign Shop */}
+                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                  <span style={{ fontSize: "12px", color: "var(--text-secondary)" }}>
+                    Re-assign {modalSelectedShopFilter === "ALL" ? "all visible" : `"${modalSelectedShopFilter}"`} to:
+                  </span>
+                  <select
+                    value={batchAssignShop}
+                    onChange={(e) => setBatchAssignShop(e.target.value)}
+                    style={{
+                      padding: "4px 8px",
+                      borderRadius: "6px",
+                      fontSize: "12px",
+                      background: "var(--bg-primary)",
+                      border: "1px solid var(--border-color)",
+                      color: "var(--text-primary)"
+                    }}
+                  >
+                    <option value="">-- Choose Store --</option>
+                    {shops.map(s => (
+                      <option key={s._id} value={s.shopName}>{s.shopName} ({s.platform || "Meesho"})</option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={!batchAssignShop}
+                    onClick={() => {
+                      if (batchAssignShop) {
+                        handleBatchAssignShop(batchAssignShop);
+                        setBatchAssignShop("");
+                      }
+                    }}
+                    style={{
+                      padding: "4px 12px",
+                      borderRadius: "6px",
+                      fontSize: "12px",
+                      fontWeight: "600",
+                      background: batchAssignShop ? "var(--primary)" : "var(--bg-primary)",
+                      color: batchAssignShop ? "#fff" : "var(--text-muted)",
+                      border: "1px solid var(--border-color)",
+                      cursor: batchAssignShop ? "pointer" : "not-allowed"
+                    }}
+                  >
+                    Apply
+                  </button>
+                </div>
+              </div>
+
+              {/* Scrollable Content Table */}
+              <div style={{ padding: "16px 24px", overflowY: "auto", flex: 1 }}>
+                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "13px" }}>
+                  <thead>
+                    <tr style={{ borderBottom: "1px solid var(--border-color)", textTransform: "uppercase", fontSize: "11px", color: "var(--text-secondary)" }}>
+                      <th style={{ padding: "10px 8px", textAlign: "left", width: "100px" }}>File / Page</th>
+                      <th style={{ padding: "10px 8px", textAlign: "left", width: "135px" }}>Shop / Store</th>
+                      <th style={{ padding: "10px 8px", textAlign: "left", width: "115px" }}>Date</th>
+                      <th style={{ padding: "10px 8px", textAlign: "left", width: "135px" }}>Order ID</th>
+                      <th style={{ padding: "10px 8px", textAlign: "left", width: "130px" }}>AWB ID</th>
+                      <th style={{ padding: "10px 8px", textAlign: "left", width: "95px" }}>Courier</th>
+                      <th style={{ padding: "10px 8px", textAlign: "left", width: "110px" }}>State</th>
+                      <th style={{ padding: "10px 8px", textAlign: "left" }}>Product Match</th>
+                      <th style={{ padding: "10px 8px", textAlign: "center", width: "50px" }}>Qty</th>
+                      <th style={{ padding: "10px 8px", textAlign: "center", width: "70px" }}>Status</th>
+                      <th style={{ padding: "10px 8px", textAlign: "center", width: "50px" }}></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {pageItems.map((item) => (
+                      <Fragment key={item.tempId}>
+                        <tr
+                          style={{
+                            borderBottom: "1px solid var(--border-color)",
+                            background: item.isDuplicate ? "rgba(239, 68, 68, 0.05)" : "transparent"
+                          }}
+                        >
+                          <td style={{ padding: "8px", textAlign: "left", color: "var(--text-muted)", fontSize: "11px" }}>
+                            <div style={{ maxWidth: "90px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={item.fileName}>
+                              {item.fileName ? `${item.fileName}` : ''}
                             </div>
-                            <pre style={{
-                              whiteSpace: "pre-wrap",
-                              background: "var(--bg-primary)",
-                              padding: "10px",
-                              borderRadius: "6px",
-                              fontSize: "11px",
-                              color: "var(--text-secondary)",
-                              maxHeight: "150px",
-                              overflowY: "auto",
-                              border: "1px solid var(--border-color)",
-                              fontFamily: "monospace",
-                              textAlign: "left"
-                            }}>{item.pageText}</pre>
+                            <span style={{ fontSize: "10px", color: "var(--primary)" }}>p.{item.pageNum}</span>
+                          </td>
+                          <td style={{ padding: "6px 8px" }}>
+                            <select
+                              value={item.shopName || ""}
+                              onChange={(e) => handleParsedFieldChange(item.tempId, "shopName", e.target.value)}
+                              style={{
+                                height: "34px",
+                                fontSize: "12px",
+                                fontWeight: "600",
+                                padding: "4px 8px",
+                                width: "100%",
+                                background: "var(--bg-primary)",
+                                border: "1px solid var(--border-color)",
+                                borderRadius: "4px",
+                                color: "var(--text-primary)"
+                              }}
+                            >
+                              {shops.map(s => (
+                                <option key={s._id} value={s.shopName}>
+                                  {s.shopName}
+                                </option>
+                              ))}
+                              {item.shopName && !shops.some(s => s.shopName.toLowerCase() === item.shopName.toLowerCase()) && (
+                                <option value={item.shopName}>{item.shopName}</option>
+                              )}
+                            </select>
+                          </td>
+                          <td style={{ padding: "6px 8px" }}>
+                            <input
+                              type="date"
+                              value={item.date || ""}
+                              onChange={(e) => handleParsedFieldChange(item.tempId, "date", e.target.value)}
+                              style={{ height: "34px", fontSize: "12px", padding: "4px 8px", width: "100%", background: "var(--bg-primary)", border: "1px solid var(--border-color)", borderRadius: "4px", color: "var(--text-primary)" }}
+                            />
+                          </td>
+                          <td style={{ padding: "6px 8px" }}>
+                            <input
+                              type="text"
+                              value={item.orderNo}
+                              onChange={(e) => handleParsedFieldChange(item.tempId, "orderNo", e.target.value)}
+                              style={{ height: "34px", fontSize: "12px", padding: "4px 8px", width: "100%", background: "var(--bg-primary)", border: "1px solid var(--border-color)", borderRadius: "4px", color: "var(--text-primary)" }}
+                            />
+                          </td>
+                          <td style={{ padding: "6px 8px" }}>
+                            <input
+                              type="text"
+                              value={item.awbId}
+                              onChange={(e) => handleParsedFieldChange(item.tempId, "awbId", e.target.value)}
+                              style={{ height: "34px", fontSize: "12px", padding: "4px 8px", width: "100%", background: "var(--bg-primary)", border: "1px solid var(--border-color)", borderRadius: "4px", color: "var(--text-primary)" }}
+                            />
+                          </td>
+                          <td style={{ padding: "6px 8px" }}>
+                            <select
+                              value={item.courierPartner}
+                              onChange={(e) => handleParsedFieldChange(item.tempId, "courierPartner", e.target.value)}
+                              style={{ height: "34px", fontSize: "12px", padding: "4px 8px", width: "100%", background: "var(--bg-primary)", border: "1px solid var(--border-color)", borderRadius: "4px", color: "var(--text-primary)" }}
+                            >
+                              {courierList.map(c => (
+                                <option key={c} value={c}>{c}</option>
+                              ))}
+                            </select>
+                          </td>
+                          <td style={{ padding: "6px 8px" }}>
+                            <select
+                              value={item.customerState}
+                              onChange={(e) => handleParsedFieldChange(item.tempId, "customerState", e.target.value)}
+                              style={{ height: "34px", fontSize: "12px", padding: "4px 8px", width: "100%", background: "var(--bg-primary)", border: "1px solid var(--border-color)", borderRadius: "4px", color: "var(--text-primary)" }}
+                            >
+                              {INDIA_STATES.map(s => <option key={s} value={s}>{s}</option>)}
+                            </select>
+                          </td>
+                          <td style={{ padding: "6px 8px" }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                              <select
+                                value={item.productId}
+                                onChange={(e) => handleParsedProductChange(item.tempId, e.target.value)}
+                                style={{
+                                  height: "34px",
+                                  fontSize: "12px",
+                                  padding: "4px 8px",
+                                  flex: 1,
+                                  minWidth: "180px",
+                                  background: !item.productId ? "rgba(245, 158, 11, 0.05)" : "var(--bg-primary)",
+                                  borderColor: !item.productId ? "var(--warning)" : "var(--border-color)",
+                                  borderWidth: "1px",
+                                  borderStyle: "solid",
+                                  borderRadius: "4px",
+                                  color: "var(--text-primary)"
+                                }}
+                              >
+                                <option value="">-- UNMATCHED (Please Select) --</option>
+                                {products.map(p => (
+                                  <option key={p._id} value={p._id}>{p.productName} (Buy: ₹{p.purchasePrice} | Sell: ₹{p.sellingPrice})</option>
+                                ))}
+                              </select>
+                              {item.size && (
+                                <span style={{
+                                  fontSize: "11px",
+                                  fontWeight: "700",
+                                  background: "rgba(99, 102, 241, 0.15)",
+                                  color: "var(--primary)",
+                                  border: "1px solid rgba(99, 102, 241, 0.3)",
+                                  padding: "3px 7px",
+                                  borderRadius: "4px",
+                                  whiteSpace: "nowrap"
+                                }} title={`Size detected from PDF label: ${item.size}`}>
+                                  Size {item.size}
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td style={{ padding: "6px 8px" }}>
+                            <input
+                              type="number"
+                              min="1"
+                              value={item.quantity}
+                              onChange={(e) => handleParsedFieldChange(item.tempId, "quantity", e.target.value)}
+                              style={{ height: "34px", fontSize: "12px", padding: "4px 8px", width: "100%", textAlign: "center", background: "var(--bg-primary)", border: "1px solid var(--border-color)", borderRadius: "4px", color: "var(--text-primary)" }}
+                            />
+                          </td>
+                          <td style={{ padding: "8px", textAlign: "center" }}>
+                            {item.isDuplicate ? (
+                              <span
+                                title={item.duplicateReason}
+                                style={{
+                                  background: "rgba(239, 68, 68, 0.15)",
+                                  color: "var(--danger)",
+                                  padding: "2px 6px",
+                                  borderRadius: "4px",
+                                  fontSize: "10px",
+                                  fontWeight: "bold",
+                                  display: "inline-block",
+                                  maxWidth: "80px",
+                                  overflow: "hidden",
+                                  textOverflow: "ellipsis",
+                                  whiteSpace: "nowrap"
+                                }}
+                              >
+                                Duplicate
+                              </span>
+                            ) : !item.productId ? (
+                              <span
+                                style={{
+                                  background: "rgba(245, 158, 11, 0.15)",
+                                  color: "#b45309",
+                                  padding: "2px 6px",
+                                  borderRadius: "4px",
+                                  fontSize: "10px",
+                                  fontWeight: "bold",
+                                  display: "inline-block"
+                                }}
+                              >
+                                No Product
+                              </span>
+                            ) : (
+                              <span
+                                style={{
+                                  background: "rgba(34, 197, 94, 0.15)",
+                                  color: "var(--success)",
+                                  padding: "2px 6px",
+                                  borderRadius: "4px",
+                                  fontSize: "10px",
+                                  fontWeight: "bold",
+                                  display: "inline-block"
+                                }}
+                              >
+                                Ready
+                              </span>
+                            )}
+                          </td>
+                          <td style={{ padding: "6px 8px", textAlign: "center" }}>
+                            <div style={{ display: "inline-flex", gap: "6px" }}>
+                              <button
+                                type="button"
+                                onClick={() => setExpandedRawText(expandedRawText === item.tempId ? null : item.tempId)}
+                                style={{
+                                  background: "none",
+                                  border: "none",
+                                  color: expandedRawText === item.tempId ? "var(--primary)" : "var(--text-muted)",
+                                  cursor: "pointer",
+                                  padding: "4px"
+                                }}
+                                title="View Extracted Text"
+                              >
+                                <FaSearch size={12} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveParsedRow(item.tempId)}
+                                style={{ background: "none", border: "none", color: "var(--danger)", cursor: "pointer", padding: "4px" }}
+                                title="Remove label page"
+                              >
+                                <FaTrash size={12} />
+                              </button>
+                            </div>
                           </td>
                         </tr>
-                      )}
-                    </Fragment>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            {/* Footer */}
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "20px", borderTop: "1px solid var(--border-color)", background: "rgba(0,0,0,0.1)" }}>
-              <div style={{ fontSize: "12px", color: "var(--text-secondary)" }}>
-                <span>Valid orders to import: </span>
-                <strong style={{ color: "var(--success)", fontSize: "14px" }}>
-                  {parsedOrders.filter(item => !item.isDuplicate && item.productId).length}
-                </strong>
-                <span> / {parsedOrders.length} total. (Duplicate and unmatched rows will be skipped).</span>
+                        {expandedRawText === item.tempId && (
+                          <tr style={{ background: "rgba(255, 255, 255, 0.02)" }}>
+                            <td colSpan="11" style={{ padding: "12px 20px" }}>
+                              <div style={{ fontSize: "11px", color: "var(--text-muted)", marginBottom: "6px", fontWeight: "bold" }}>
+                                RAW TEXT EXTRACTED FROM FILE: {item.fileName || 'N/A'} (PAGE {item.pageNum}):
+                              </div>
+                              <pre style={{
+                                whiteSpace: "pre-wrap",
+                                background: "var(--bg-primary)",
+                                padding: "10px",
+                                borderRadius: "6px",
+                                fontSize: "11px",
+                                color: "var(--text-secondary)",
+                                maxHeight: "150px",
+                                overflowY: "auto",
+                                border: "1px solid var(--border-color)",
+                                fontFamily: "monospace",
+                                textAlign: "left"
+                              }}>{item.pageText}</pre>
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    ))}
+                  </tbody>
+                </table>
               </div>
-              <div style={{ display: "flex", gap: "12px" }}>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => { setPreviewModalOpen(false); setParsedOrders([]); }}
-                  style={{ height: "40px" }}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={handleImportParsedOrders}
-                  style={{ height: "40px", padding: "0 24px" }}
-                  disabled={pdfParsing || parsedOrders.filter(item => !item.isDuplicate && item.productId).length === 0}
-                >
-                  {pdfParsing ? "Importing..." : `Import ${parsedOrders.filter(item => !item.isDuplicate && item.productId).length} Orders`}
-                </button>
+
+              {/* Pagination Bar */}
+              {totalModalPages > 1 && (
+                <div style={{
+                  padding: "10px 24px",
+                  background: "var(--bg-primary)",
+                  borderTop: "1px solid var(--border-color)",
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  fontSize: "12px",
+                  color: "var(--text-secondary)"
+                }}>
+                  <div>
+                    Showing <strong>{filtered.length === 0 ? 0 : startIndex + 1}</strong> to <strong>{Math.min(startIndex + modalPageSize, filtered.length)}</strong> of <strong>{filtered.length}</strong> orders
+                    {modalSelectedShopFilter !== "ALL" && ` (filtered for ${modalSelectedShopFilter})`}
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                    <span>Rows per page:</span>
+                    <select
+                      value={modalPageSize}
+                      onChange={(e) => { setModalPageSize(Number(e.target.value)); setModalPage(1); }}
+                      style={{
+                        padding: "3px 8px",
+                        borderRadius: "4px",
+                        fontSize: "12px",
+                        background: "var(--bg-secondary)",
+                        border: "1px solid var(--border-color)",
+                        color: "var(--text-primary)"
+                      }}
+                    >
+                      <option value={25}>25</option>
+                      <option value={50}>50</option>
+                      <option value={100}>100</option>
+                      <option value={250}>250</option>
+                    </select>
+
+                    <button
+                      type="button"
+                      disabled={safePage <= 1}
+                      onClick={() => setModalPage(p => Math.max(1, p - 1))}
+                      style={{
+                        padding: "4px 12px",
+                        borderRadius: "4px",
+                        fontSize: "12px",
+                        background: safePage <= 1 ? "var(--bg-secondary)" : "var(--primary)",
+                        color: safePage <= 1 ? "var(--text-muted)" : "#fff",
+                        border: "1px solid var(--border-color)",
+                        cursor: safePage <= 1 ? "not-allowed" : "pointer"
+                      }}
+                    >
+                      Previous
+                    </button>
+                    <span>Page <strong>{safePage}</strong> of <strong>{totalModalPages}</strong></span>
+                    <button
+                      type="button"
+                      disabled={safePage >= totalModalPages}
+                      onClick={() => setModalPage(p => Math.min(totalModalPages, p + 1))}
+                      style={{
+                        padding: "4px 12px",
+                        borderRadius: "4px",
+                        fontSize: "12px",
+                        background: safePage >= totalModalPages ? "var(--bg-secondary)" : "var(--primary)",
+                        color: safePage >= totalModalPages ? "var(--text-muted)" : "#fff",
+                        border: "1px solid var(--border-color)",
+                        cursor: safePage >= totalModalPages ? "not-allowed" : "pointer"
+                      }}
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Footer */}
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "16px 24px", borderTop: "1px solid var(--border-color)", background: "rgba(0,0,0,0.1)" }}>
+                <div style={{ fontSize: "12px", color: "var(--text-secondary)" }}>
+                  <span>Valid orders to import: </span>
+                  <strong style={{ color: "var(--success)", fontSize: "15px" }}>
+                    {totalValid}
+                  </strong>
+                  <span> / {parsedOrders.length} total across <strong>{shopKeys.length}</strong> shop{shopKeys.length > 1 ? 's' : ''}. (Duplicates & unmatched skipped).</span>
+                </div>
+                <div style={{ display: "flex", gap: "12px" }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => { setPreviewModalOpen(false); setParsedOrders([]); }}
+                    style={{ height: "40px" }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={handleImportParsedOrders}
+                    style={{ height: "40px", padding: "0 24px" }}
+                    disabled={pdfParsing || totalValid === 0}
+                  >
+                    {pdfParsing ? "Importing..." : `Import ${totalValid} Orders to Respective Shops`}
+                  </button>
+                </div>
               </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Exchange & Return Loss Quick Modal */}
       {lossModalOpen && lossModalOrder && (

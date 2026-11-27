@@ -279,25 +279,32 @@ const getNetBraColors = (productName) => {
   const nameLower = productName.toLowerCase();
   const matchedColors = [];
 
-  // 1. Extract parts inside parentheses, if any (e.g. "Net Bra (Ruby Red-DarkPink-Red) Pack of 3")
-  const parenMatch = nameLower.match(/\(([^)]+)\)/);
-  if (parenMatch) {
-    const content = parenMatch[1];
-    const segments = content.split(/[+\-,/]/).map(s => s.trim().replace(/[^a-z]/g, ""));
-    
+  // 1. Extract parts inside brackets [...] or parentheses (...)
+  // e.g. "Net Bra Pack of 2 [Dark Pink, Ruby Red/Wine]" or "Net Bra (Ruby Red-DarkPink-Red) Pack of 3"
+  const bracketOrParenMatch = nameLower.match(/\[([^\]]+)\]/) || nameLower.match(/\(([^)]+)\)/);
+  if (bracketOrParenMatch) {
+    const content = bracketOrParenMatch[1];
+    let segments = [];
+    if (content.includes(",")) {
+      segments = content.split(",").map(s => s.trim()).filter(Boolean);
+    } else {
+      segments = content.split(/[+\-]/).map(s => s.trim()).filter(Boolean);
+    }
+
     segments.forEach((seg) => {
-      if (seg === "rubyred" || seg === "ruby") {
+      const s = seg.toLowerCase().trim();
+      if (s.includes("ruby") || s.includes("wine")) {
         matchedColors.push("rubyred");
-      } else if (seg === "red") {
-        matchedColors.push("red");
-      } else if (seg === "black") {
-        matchedColors.push("black");
-      } else if (seg === "cream") {
-        matchedColors.push("cream");
-      } else if (seg === "darkpink" || seg === "dark") {
+      } else if (s.includes("dark pink") || s.includes("darkpink") || s === "dark") {
         matchedColors.push("darkpink");
-      } else if (seg === "lightpink" || seg === "light") {
+      } else if (s.includes("light pink") || s.includes("lightpink") || s === "light") {
         matchedColors.push("lightpink");
+      } else if (s.includes("cream") || s.includes("crm") || s.includes("beige") || s.includes("brige") || s.includes("skin") || s.includes("nude")) {
+        matchedColors.push("cream");
+      } else if (s.includes("black") || s.includes("blk")) {
+        matchedColors.push("black");
+      } else if (s.includes("red") && !s.includes("ruby")) {
+        matchedColors.push("red");
       }
     });
 
@@ -307,12 +314,12 @@ const getNetBraColors = (productName) => {
   }
 
   // 2. Check if a single or specific color is explicitly in the product name
-  const isRubyRed = nameLower.includes("ruby red") || nameLower.includes("rubyred") || nameLower.includes("ruby");
+  const isRubyRed = nameLower.includes("ruby red") || nameLower.includes("rubyred") || nameLower.includes("ruby") || nameLower.includes("wine");
   const isDarkPink = nameLower.includes("dark pink") || nameLower.includes("darkpink");
   const isLightPink = nameLower.includes("light pink") || nameLower.includes("lightpink");
   const isBlack = nameLower.includes("black");
-  const isCream = nameLower.includes("cream");
-  const isPlainRed = !isRubyRed && (nameLower.includes(" red") || nameLower.includes("red ") || nameLower.endsWith("red") || nameLower.includes("-red") || nameLower.includes("+red"));
+  const isCream = nameLower.includes("cream") || nameLower.includes("beige") || nameLower.includes("brige");
+  const isPlainRed = !isRubyRed && (nameLower.includes(" red") || nameLower.includes("red ") || nameLower.endsWith("red") || nameLower.includes("-red") || nameLower.includes("+red") || nameLower.includes("[red]"));
 
   const detectedColors = [];
   if (isRubyRed) detectedColors.push("rubyred");
@@ -415,17 +422,70 @@ export const getStockSummary = async (req, res) => {
         const sizeMatch = normKey.match(/\d{2}/) || fullPName.match(/\b(28|30|32|34|36|38|40)\b/i) || fullPName.match(/(28|30|32|34|36|38|40)/i);
         const chestSize = sizeMatch ? sizeMatch[0] : "";
 
-        if (isNetBra && chestSize) {
+        if (isNetBra) {
           const colors = getNetBraColors(fullPName);
           if (colors.length > 0) {
             colors.forEach((color) => {
-              const singleKey = `netbra${color}${chestSize}`;
-              const colorDisplay = getColorDisplayName(color);
-              const displayName = `Net Bra ${colorDisplay} ${chestSize}`;
-              
-              ensureStockEntry(singleKey, displayName);
-              stockMap[singleKey].totalSoldPcs += soldQty;
+              let targetKey = "";
+              let targetDisplayName = "";
+
+              if (chestSize) {
+                const sizeKey = `netbra${color}${chestSize}`;
+                const genericKey = `netbra${color}`;
+                if (stockMap[sizeKey] && stockMap[sizeKey].totalPurchasedPcs > 0) {
+                  targetKey = sizeKey;
+                  targetDisplayName = `Net Bra ${getColorDisplayName(color)} ${chestSize}`;
+                } else if (stockMap[genericKey] && stockMap[genericKey].totalPurchasedPcs > 0) {
+                  targetKey = genericKey;
+                  targetDisplayName = `Net Bra ${getColorDisplayName(color)}`;
+                } else {
+                  targetKey = sizeKey;
+                  targetDisplayName = `Net Bra ${getColorDisplayName(color)} ${chestSize}`;
+                }
+              } else {
+                const genericKey = `netbra${color}`;
+                if (stockMap[genericKey] && stockMap[genericKey].totalPurchasedPcs > 0) {
+                  targetKey = genericKey;
+                  targetDisplayName = `Net Bra ${getColorDisplayName(color)}`;
+                } else {
+                  // Preference order for standard sizes: 32, 34, 36, 30, 28, 38, 40
+                  const prefSizes = ["32", "34", "36", "30", "28", "38", "40"];
+                  let matchedSizeKey = null;
+
+                  for (const sz of prefSizes) {
+                    const k = `netbra${color}${sz}`;
+                    if (stockMap[k] && (stockMap[k].totalPurchasedPcs - stockMap[k].totalSoldPcs) > 0) {
+                      matchedSizeKey = k;
+                      targetDisplayName = `Net Bra ${getColorDisplayName(color)} ${sz}`;
+                      break;
+                    }
+                  }
+
+                  if (matchedSizeKey) {
+                    targetKey = matchedSizeKey;
+                  } else {
+                    for (const sz of prefSizes) {
+                      const k = `netbra${color}${sz}`;
+                      if (stockMap[k] && stockMap[k].totalPurchasedPcs > 0) {
+                        matchedSizeKey = k;
+                        targetDisplayName = `Net Bra ${getColorDisplayName(color)} ${sz}`;
+                        break;
+                      }
+                    }
+                    if (matchedSizeKey) {
+                      targetKey = matchedSizeKey;
+                    } else {
+                      targetKey = genericKey;
+                      targetDisplayName = `Net Bra ${getColorDisplayName(color)}`;
+                    }
+                  }
+                }
+              }
+
+              ensureStockEntry(targetKey, targetDisplayName);
+              stockMap[targetKey].totalSoldPcs += soldQty;
             });
+
             if (colors.length >= 6) {
               packMultiplier = Math.max(packMultiplier, 6);
             }
@@ -460,8 +520,8 @@ export const getStockSummary = async (req, res) => {
       ensureStockEntry(thankYouKey, "Thank You Card");
       stockMap[thankYouKey].totalSoldPcs += soldQty;
 
-      // 3. Transparent Polybag deduction: Nani (pack <= 3) vs Moti (pack > 3)
-      if (packMultiplier <= 3) {
+      // 3. Transparent Polybag deduction: Nani (pack <= 4) vs Moti (pack > 4)
+      if (packMultiplier <= 4) {
         const naniKey = "nanitransparentkothadi";
         ensureStockEntry(naniKey, "Nani Transparent Kothadi");
         stockMap[naniKey].totalSoldPcs += soldQty;

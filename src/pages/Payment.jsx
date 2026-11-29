@@ -149,7 +149,6 @@ function Payment() {
 
       // Reset form fields
       setAmount("");
-      showAlert("Payment added successfully! (પેમેન્ટ સફળતાપૂર્વક ઉમેરાઈ ગયું)", "Success");
     } catch (err) {
       showAlert(err.message, "Error");
     } finally {

@@ -1,5 +1,5 @@
 import { Link, useLocation } from "react-router-dom";
-import { FaTable, FaChartBar, FaBoxOpen, FaSignOutAlt, FaBriefcase, FaBullhorn, FaFileInvoice, FaBoxes, FaStore, FaChevronLeft } from "react-icons/fa";
+import { FaTable, FaChartBar, FaBoxOpen, FaSignOutAlt, FaBriefcase, FaBullhorn, FaFileInvoice, FaBoxes, FaStore, FaChevronLeft, FaMoneyBillWave } from "react-icons/fa";
 
 function Sidebar({ isOpen, onClose, onLogout }) {
   const location = useLocation();
@@ -39,6 +39,10 @@ function Sidebar({ isOpen, onClose, onLogout }) {
 
         <Link to="/accounts" className={isActive("/accounts")} onClick={handleNavClick}>
           <FaTable /> Accounts
+        </Link>
+
+        <Link to="/payments" className={isActive("/payments")} onClick={handleNavClick}>
+          <FaMoneyBillWave /> Payments
         </Link>
 
         <Link to="/shops" className={isActive("/shops")} onClick={handleNavClick}>

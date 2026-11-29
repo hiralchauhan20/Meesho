@@ -12,6 +12,7 @@ import MeeshoAds from "./pages/MeeshoAds";
 import Claims from "./pages/Claims";
 import Products from "./pages/Products";
 import Shops from "./pages/Shops";
+import Payment from "./pages/Payment";
 
 import "./App.css";
 
@@ -124,6 +125,7 @@ function App() {
             <Route path="/ads" element={<MeeshoAds />} />
             <Route path="/claims" element={<Claims />} />
             <Route path="/products" element={<Products />} />
+            <Route path="/payments" element={<Payment />} />
           </Routes>
         </div>
       </div>

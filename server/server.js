@@ -13,6 +13,7 @@ import userRoutes from "./routes/userRoutes.js";
 import investmentRoutes from "./routes/investmentRoutes.js";
 import shopRoutes from "./routes/shopRoutes.js";
 import courierRoutes from "./routes/courierRoutes.js";
+import paymentRoutes from "./routes/paymentRoutes.js";
 
 dotenv.config();
 connectDB();
@@ -36,6 +37,7 @@ app.use("/api/users", userRoutes);
 app.use("/api/investments", investmentRoutes);
 app.use("/api/shops", shopRoutes);
 app.use("/api/couriers", courierRoutes);
+app.use("/api/payments", paymentRoutes);
 
 // mongoose
 //   .connect(process.env.MONGO_URL)

@@ -35,8 +35,8 @@ function Payment() {
   // Search & Filter states
   const [searchText, setSearchText] = useState("");
   const [filterShop, setFilterShop] = useState("ALL");
-  const [filterDate, setFilterDate] = useState("");
-  const [filterMonth, setFilterMonth] = useState("");
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
 
   // Edit Modal State
   const [editingPayment, setEditingPayment] = useState(null);
@@ -240,16 +240,11 @@ function Payment() {
         return false;
       }
 
-      // Date filter
-      if (filterDate) {
+      // Start Date to End Date filter
+      if (startDate || endDate) {
         const itemDateStr = new Date(item.date).toISOString().slice(0, 10);
-        if (itemDateStr !== filterDate) return false;
-      }
-
-      // Month filter (YYYY-MM)
-      if (filterMonth) {
-        const itemMonthStr = new Date(item.date).toISOString().slice(0, 7);
-        if (itemMonthStr !== filterMonth) return false;
+        if (startDate && itemDateStr < startDate) return false;
+        if (endDate && itemDateStr > endDate) return false;
       }
 
       // Search query (shop or amount)
@@ -265,7 +260,7 @@ function Payment() {
 
       return true;
     });
-  }, [payments, filterShop, filterDate, filterMonth, searchText]);
+  }, [payments, filterShop, startDate, endDate, searchText]);
 
   // Summary Calculations
   const stats = useMemo(() => {
@@ -435,7 +430,7 @@ function Payment() {
         </div>
 
         {/* Filtered Total Display */}
-        {(filterShop !== "ALL" || filterDate || filterMonth || searchText) && (
+        {(filterShop !== "ALL" || startDate || endDate || searchText) && (
           <div style={{
             background: "rgba(99, 102, 241, 0.08)",
             border: "1px dashed var(--primary)",
@@ -684,33 +679,39 @@ function Payment() {
           </select>
         </div>
 
-        {/* Date Filter */}
-        <div style={{ position: "relative" }}>
+        {/* Start Date Filter */}
+        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+          <label style={{ fontSize: "12px", fontWeight: "600", color: "var(--text-secondary)", whiteSpace: "nowrap" }}>
+            From:
+          </label>
           <input
             type="date"
-            value={filterDate}
-            onChange={(e) => { setFilterDate(e.target.value); setFilterMonth(""); }}
+            value={startDate}
+            onChange={(e) => setStartDate(e.target.value)}
             style={{ height: "36px", fontSize: "13px", padding: "0 10px" }}
-            title="Filter by Specific Date"
+            title="Start Date (શરૂઆતની તારીખ)"
           />
         </div>
 
-        {/* Month Filter */}
-        <div>
+        {/* End Date Filter */}
+        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+          <label style={{ fontSize: "12px", fontWeight: "600", color: "var(--text-secondary)", whiteSpace: "nowrap" }}>
+            To:
+          </label>
           <input
-            type="month"
-            value={filterMonth}
-            onChange={(e) => { setFilterMonth(e.target.value); setFilterDate(""); }}
+            type="date"
+            value={endDate}
+            onChange={(e) => setEndDate(e.target.value)}
             style={{ height: "36px", fontSize: "13px", padding: "0 10px" }}
-            title="Filter by Month"
+            title="End Date (અંતિમ તારીખ)"
           />
         </div>
 
         {/* Clear Filters */}
-        {(searchText || filterShop !== "ALL" || filterDate || filterMonth) && (
+        {(searchText || filterShop !== "ALL" || startDate || endDate) && (
           <button
             type="button"
-            onClick={() => { setSearchText(""); setFilterShop("ALL"); setFilterDate(""); setFilterMonth(""); }}
+            onClick={() => { setSearchText(""); setFilterShop("ALL"); setStartDate(""); setEndDate(""); }}
             style={{ background: "none", border: "none", color: "var(--primary)", fontSize: "13px", fontWeight: "600", cursor: "pointer", display: "flex", alignItems: "center", gap: "4px" }}
           >
             <FaTimes /> Clear Filters

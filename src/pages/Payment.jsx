@@ -263,6 +263,8 @@ function Payment() {
   }, [payments, filterShop, startDate, endDate, searchText]);
 
   // Summary Calculations
+  const isFiltered = Boolean(startDate || endDate || (filterShop && filterShop !== "ALL") || searchText.trim());
+
   const stats = useMemo(() => {
     const now = new Date();
     const currentYear = now.getFullYear();
@@ -291,8 +293,15 @@ function Payment() {
       shopTotals[s] = (shopTotals[s] || 0) + amt;
     });
 
-    // Filtered total
-    const filteredTotal = filteredPayments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+    // Filtered total & active shop totals
+    let filteredTotal = 0;
+    const activeShopTotals = {};
+    filteredPayments.forEach(p => {
+      const amt = Number(p.amount) || 0;
+      filteredTotal += amt;
+      const s = p.shopName || "Unknown Shop";
+      activeShopTotals[s] = (activeShopTotals[s] || 0) + amt;
+    });
 
     return {
       totalAmount,
@@ -300,7 +309,8 @@ function Payment() {
       todayAmount,
       totalCount: payments.length,
       shopTotals,
-      filteredTotal
+      filteredTotal,
+      activeShopTotals
     };
   }, [payments, filteredPayments]);
 
@@ -362,24 +372,33 @@ function Payment() {
       }}>
         {/* Total Payment Received */}
         <div style={{
-          background: "var(--glass-bg)",
+          background: isFiltered ? "rgba(34, 197, 94, 0.08)" : "var(--glass-bg)",
           backdropFilter: "blur(12px)",
-          border: "1px solid var(--border-color)",
+          border: isFiltered ? "1px solid var(--success)" : "1px solid var(--border-color)",
           borderRadius: "14px",
           padding: "18px 20px",
           boxShadow: "var(--glass-shadow)"
         }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <span style={{ fontSize: "12px", fontWeight: "600", color: "var(--text-secondary)" }}>Total Received (કુલ પેમેન્ટ)</span>
+            <span style={{ fontSize: "12px", fontWeight: "700", color: isFiltered ? "var(--success)" : "var(--text-secondary)" }}>
+              {isFiltered ? "Total Received (ફિલ્ટર કરેલ પેમેન્ટ)" : "Total Received (કુલ પેમેન્ટ)"}
+            </span>
             <div style={{ width: "36px", height: "36px", borderRadius: "10px", background: "rgba(34, 197, 94, 0.15)", color: "var(--success)", display: "flex", alignItems: "center", justifyContent: "center" }}>
               <FaCoins size={16} />
             </div>
           </div>
           <div style={{ fontSize: "24px", fontWeight: "800", color: "var(--success)", marginTop: "8px" }}>
-            ₹{stats.totalAmount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+            ₹{(isFiltered ? stats.filteredTotal : stats.totalAmount).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
           </div>
           <div style={{ fontSize: "11px", color: "var(--text-muted)", marginTop: "4px" }}>
-            Across {stats.totalCount} payment transactions
+            {isFiltered ? (
+              <span>
+                {filteredPayments.length} of {payments.length} transactions
+                {(startDate || endDate) && ` (${startDate || "Start"} થી ${endDate || "આજ સુધી"})`}
+              </span>
+            ) : (
+              <span>Across {stats.totalCount} payment transactions</span>
+            )}
           </div>
         </div>
 
@@ -428,33 +447,10 @@ function Payment() {
             Date: {new Date().toLocaleDateString("en-IN")}
           </div>
         </div>
-
-        {/* Filtered Total Display */}
-        {(filterShop !== "ALL" || startDate || endDate || searchText) && (
-          <div style={{
-            background: "rgba(99, 102, 241, 0.08)",
-            border: "1px dashed var(--primary)",
-            borderRadius: "14px",
-            padding: "18px 20px"
-          }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <span style={{ fontSize: "12px", fontWeight: "700", color: "var(--primary)" }}>Filtered Total (ફિલ્ટર કરેલ)</span>
-              <span style={{ fontSize: "11px", background: "var(--primary)", color: "#fff", padding: "2px 8px", borderRadius: "10px" }}>
-                {filteredPayments.length} entries
-              </span>
-            </div>
-            <div style={{ fontSize: "24px", fontWeight: "800", color: "var(--primary)", marginTop: "8px" }}>
-              ₹{stats.filteredTotal.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
-            </div>
-            <div style={{ fontSize: "11px", color: "var(--text-muted)", marginTop: "4px" }}>
-              Matching current filters
-            </div>
-          </div>
-        )}
       </div>
 
       {/* Shop-wise Breakdown Pills */}
-      {Object.keys(stats.shopTotals).length > 0 && (
+      {Object.keys(startDate || endDate || searchText.trim() ? stats.activeShopTotals : stats.shopTotals).length > 0 && (
         <div style={{
           background: "var(--glass-bg)",
           border: "1px solid var(--border-color)",
@@ -467,9 +463,9 @@ function Payment() {
           flexWrap: "wrap"
         }}>
           <span style={{ fontSize: "12px", fontWeight: "700", color: "var(--text-secondary)", display: "flex", alignItems: "center", gap: "6px" }}>
-            <FaStore /> Shop Breakdown:
+            <FaStore /> Shop Breakdown {startDate || endDate ? "(ફિલ્ટર મુજબ)" : ""}:
           </span>
-          {Object.entries(stats.shopTotals).map(([sName, sAmt]) => (
+          {Object.entries(startDate || endDate || searchText.trim() ? stats.activeShopTotals : stats.shopTotals).map(([sName, sAmt]) => (
             <button
               key={sName}
               type="button"

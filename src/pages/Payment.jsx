@@ -30,9 +30,6 @@ function Payment() {
   const [amount, setAmount] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("UPI");
   const [upiApp, setUpiApp] = useState("UPI");
-  const [referenceId, setReferenceId] = useState("");
-  const [bankName, setBankName] = useState("");
-  const [note, setNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   // Search & Filter states
@@ -48,9 +45,6 @@ function Payment() {
   const [editAmount, setEditAmount] = useState("");
   const [editPaymentMethod, setEditPaymentMethod] = useState("UPI");
   const [editUpiApp, setEditUpiApp] = useState("UPI");
-  const [editReferenceId, setEditReferenceId] = useState("");
-  const [editBankName, setEditBankName] = useState("");
-  const [editNote, setEditNote] = useState("");
 
   // Delete Modal State
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
@@ -139,9 +133,9 @@ function Payment() {
           shopPlatform,
           paymentMethod: "UPI",
           upiApp: upiApp.trim() || "UPI",
-          referenceId: referenceId.trim(),
-          bankName: bankName.trim(),
-          note: note.trim()
+          referenceId: "",
+          bankName: "",
+          note: ""
         })
       });
 
@@ -155,9 +149,6 @@ function Payment() {
 
       // Reset form fields
       setAmount("");
-      setReferenceId("");
-      setBankName("");
-      setNote("");
       showAlert("Payment added successfully! (પેમેન્ટ સફળતાપૂર્વક ઉમેરાઈ ગયું)", "Success");
     } catch (err) {
       showAlert(err.message, "Error");
@@ -174,9 +165,6 @@ function Payment() {
     setEditAmount(String(p.amount || ""));
     setEditPaymentMethod("UPI");
     setEditUpiApp(p.upiApp || "UPI");
-    setEditReferenceId(p.referenceId || "");
-    setEditBankName(p.bankName || "");
-    setEditNote(p.note || "");
   };
 
   // Submit Edit
@@ -204,10 +192,7 @@ function Payment() {
           shopPlatform,
           amount: Number(editAmount),
           paymentMethod: "UPI",
-          upiApp: editUpiApp || "UPI",
-          referenceId: editReferenceId.trim(),
-          bankName: editBankName.trim(),
-          note: editNote.trim()
+          upiApp: editUpiApp || "UPI"
         })
       });
 
@@ -267,15 +252,13 @@ function Payment() {
         if (itemMonthStr !== filterMonth) return false;
       }
 
-      // Search query (shop, reference, note, bank)
+      // Search query (shop or amount)
       if (searchText.trim()) {
         const q = searchText.toLowerCase().trim();
         const sMatch = (item.shopName || "").toLowerCase().includes(q);
-        const refMatch = (item.referenceId || "").toLowerCase().includes(q);
-        const noteMatch = (item.note || "").toLowerCase().includes(q);
-        const bankMatch = (item.bankName || "").toLowerCase().includes(q);
+        const upiMatch = (item.upiApp || "").toLowerCase().includes(q);
         const amtMatch = String(item.amount || "").includes(q);
-        if (!sMatch && !refMatch && !noteMatch && !bankMatch && !amtMatch) {
+        if (!sMatch && !upiMatch && !amtMatch) {
           return false;
         }
       }
@@ -333,15 +316,13 @@ function Payment() {
       return;
     }
 
-    const headers = ["Date", "Shop Name", "Amount (₹)", "Payment Mode", "UPI App", "UPI Ref / UTR No.", "Note / Account"];
+    const headers = ["Date", "Shop Name", "Amount (₹)", "Payment Mode", "UPI App"];
     const rows = filteredPayments.map(p => [
       new Date(p.date).toLocaleDateString("en-IN"),
       `"${(p.shopName || "").replace(/"/g, '""')}"`,
       p.amount || 0,
       `"UPI"`,
-      `"${(p.upiApp || "UPI").replace(/"/g, '""')}"`,
-      `"${(p.referenceId || "").replace(/"/g, '""')}"`,
-      `"${(p.note || p.bankName || "").replace(/"/g, '""')}"`
+      `"${(p.upiApp || "UPI").replace(/"/g, '""')}"`
     ]);
 
     const csvContent = "data:text/csv;charset=utf-8," + [headers.join(","), ...rows.map(e => e.join(","))].join("\n");
@@ -643,34 +624,6 @@ function Payment() {
             </select>
           </div>
 
-          {/* Reference ID / UTR */}
-          <div>
-            <label style={{ fontSize: "12px", fontWeight: "600", color: "var(--text-secondary)", display: "block", marginBottom: "6px" }}>
-              UPI Ref / UTR No. (12 Digits)
-            </label>
-            <input 
-              type="text" 
-              placeholder="e.g. 412345678901" 
-              value={referenceId} 
-              onChange={(e) => setReferenceId(e.target.value)} 
-              style={{ width: "100%", height: "38px", fontFamily: "monospace" }} 
-            />
-          </div>
-
-          {/* Note / Bank Account */}
-          <div>
-            <label style={{ fontSize: "12px", fontWeight: "600", color: "var(--text-secondary)", display: "block", marginBottom: "6px" }}>
-              Note / Bank Account (નોંધ)
-            </label>
-            <input 
-              type="text" 
-              placeholder="e.g. HDFC Bank / Week 3" 
-              value={note} 
-              onChange={(e) => setNote(e.target.value)} 
-              style={{ width: "100%", height: "38px" }} 
-            />
-          </div>
-
           {/* Submit Button */}
           <div>
             <button 
@@ -710,7 +663,7 @@ function Payment() {
           <FaSearch style={{ position: "absolute", left: "12px", top: "12px", color: "var(--text-muted)", fontSize: "13px" }} />
           <input
             type="text"
-            placeholder="Search by shop, reference, amount or note..."
+            placeholder="Search by shop or amount..."
             value={searchText}
             onChange={(e) => setSearchText(e.target.value)}
             style={{ width: "100%", paddingLeft: "36px", height: "36px", fontSize: "13px" }}
@@ -803,8 +756,6 @@ function Payment() {
                   <th style={{ padding: "12px 16px", textAlign: "left", color: "var(--text-secondary)", fontWeight: "600" }}>Shop (દુકાન)</th>
                   <th style={{ padding: "12px 16px", textAlign: "right", color: "var(--text-secondary)", fontWeight: "600" }}>Amount (રકમ)</th>
                   <th style={{ padding: "12px 16px", textAlign: "center", color: "var(--text-secondary)", fontWeight: "600" }}>Payment Mode</th>
-                  <th style={{ padding: "12px 16px", textAlign: "left", color: "var(--text-secondary)", fontWeight: "600" }}>UPI Ref / UTR No.</th>
-                  <th style={{ padding: "12px 16px", textAlign: "left", color: "var(--text-secondary)", fontWeight: "600" }}>Note / Account</th>
                   <th style={{ padding: "12px 16px", textAlign: "center", color: "var(--text-secondary)", fontWeight: "600" }}>Actions</th>
                 </tr>
               </thead>
@@ -871,29 +822,6 @@ function Payment() {
                         }}>
                           ⚡ UPI {item.upiApp && item.upiApp !== "UPI" ? `• ${item.upiApp}` : ""}
                         </span>
-                      </td>
-
-                      {/* Reference ID / UTR */}
-                      <td style={{ padding: "12px 16px", fontFamily: "monospace", fontSize: "12px", color: "var(--text-primary)" }}>
-                        {item.referenceId ? (
-                          <span style={{ background: "rgba(255,255,255,0.04)", padding: "2px 6px", borderRadius: "4px" }}>
-                            {item.referenceId}
-                          </span>
-                        ) : (
-                          <span style={{ color: "var(--text-muted)" }}>-</span>
-                        )}
-                      </td>
-
-                      {/* Note / Remarks */}
-                      <td style={{ padding: "12px 16px", color: "var(--text-secondary)", fontSize: "12px", maxWidth: "200px" }}>
-                        {item.note || item.bankName ? (
-                          <div>
-                            {item.note && <div>{item.note}</div>}
-                            {item.bankName && <div style={{ fontSize: "11px", color: "var(--text-muted)" }}>{item.bankName}</div>}
-                          </div>
-                        ) : (
-                          <span style={{ color: "var(--text-muted)" }}>-</span>
-                        )}
                       </td>
 
                       {/* Actions */}
@@ -1059,33 +987,7 @@ function Payment() {
                 </div>
               </div>
 
-              <div style={{ marginBottom: "14px" }}>
-                <label style={{ fontSize: "12px", fontWeight: "600", color: "var(--text-secondary)", display: "block", marginBottom: "6px" }}>
-                  UPI Ref / UTR No. (12 Digits)
-                </label>
-                <input
-                  type="text"
-                  value={editReferenceId}
-                  onChange={(e) => setEditReferenceId(e.target.value)}
-                  placeholder="e.g. 412345678901 (UTR)"
-                  style={{ width: "100%", height: "38px", fontFamily: "monospace" }}
-                />
-              </div>
-
-              <div style={{ marginBottom: "20px" }}>
-                <label style={{ fontSize: "12px", fontWeight: "600", color: "var(--text-secondary)", display: "block", marginBottom: "6px" }}>
-                  Note / Remarks
-                </label>
-                <input
-                  type="text"
-                  value={editNote}
-                  onChange={(e) => setEditNote(e.target.value)}
-                  placeholder="e.g. Settlement for week 3"
-                  style={{ width: "100%", height: "38px" }}
-                />
-              </div>
-
-              <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px" }}>
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px", marginTop: "16px" }}>
                 <button
                   type="button"
                   className="btn btn-secondary"

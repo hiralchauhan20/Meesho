@@ -12,7 +12,8 @@ function Investment() {
   // Search / Filter states
   const [searchText, setSearchText] = useState("");
   const [stockSearchText, setStockSearchText] = useState("");
-  const [filterDate, setFilterDate] = useState("");
+  const [filterStartDate, setFilterStartDate] = useState("");
+  const [filterEndDate, setFilterEndDate] = useState("");
   const [filterStatus, setFilterStatus] = useState("");
 
   // Form states for fast entry
@@ -303,16 +304,18 @@ function Investment() {
       // 1. Text Search (Product Name)
       const matchesSearch = inv.productName?.toLowerCase().includes(searchText.toLowerCase());
       
-      // 2. Date Filter
+      // 2. Date Range Filter
       const entryDate = new Date(inv.date || inv.createdAt).toISOString().slice(0, 10);
-      const matchesDate = !filterDate || entryDate === filterDate;
+      let matchesDate = true;
+      if (filterStartDate && entryDate < filterStartDate) matchesDate = false;
+      if (filterEndDate && entryDate > filterEndDate) matchesDate = false;
       
       // 3. Status Filter
       const matchesStatus = !filterStatus || inv.status === filterStatus;
 
       return matchesSearch && matchesDate && matchesStatus;
     });
-  }, [investments, searchText, filterDate, filterStatus]);
+  }, [investments, searchText, filterStartDate, filterEndDate, filterStatus]);
 
   const isAllSelected = useMemo(() => {
     return filteredInvestments.length > 0 && filteredInvestments.every(inv => selectedInvestmentIds.includes(inv._id));
@@ -648,23 +651,44 @@ function Investment() {
           />
         </div>
 
-        {/* Date Filter */}
-        <div style={{ position: "relative" }}>
-          <FaCalendarAlt style={{ position: "absolute", left: "10px", top: "11px", color: "var(--text-muted)", fontSize: "12px" }} />
-          <input
-            type="date"
-            value={filterDate}
-            onChange={(e) => setFilterDate(e.target.value)}
-            max={new Date().toISOString().slice(0, 10)}
-            style={{ paddingLeft: "32px", height: "38px", fontSize: "13px", width: "170px" }}
-            title="Filter by Date"
-          />
+        {/* Start Date Filter */}
+        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+          <label style={{ fontSize: "12px", fontWeight: "600", color: "var(--text-secondary)", whiteSpace: "nowrap" }}>
+            From:
+          </label>
+          <div style={{ position: "relative" }}>
+            <FaCalendarAlt style={{ position: "absolute", left: "10px", top: "11px", color: "var(--text-muted)", fontSize: "12px" }} />
+            <input
+              type="date"
+              value={filterStartDate}
+              onChange={(e) => setFilterStartDate(e.target.value)}
+              style={{ paddingLeft: "32px", height: "38px", fontSize: "13px", width: "160px" }}
+              title="Start Date (શરૂઆતની તારીખ)"
+            />
+          </div>
+        </div>
+
+        {/* End Date Filter */}
+        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+          <label style={{ fontSize: "12px", fontWeight: "600", color: "var(--text-secondary)", whiteSpace: "nowrap" }}>
+            To:
+          </label>
+          <div style={{ position: "relative" }}>
+            <FaCalendarAlt style={{ position: "absolute", left: "10px", top: "11px", color: "var(--text-muted)", fontSize: "12px" }} />
+            <input
+              type="date"
+              value={filterEndDate}
+              onChange={(e) => setFilterEndDate(e.target.value)}
+              style={{ paddingLeft: "32px", height: "38px", fontSize: "13px", width: "160px" }}
+              title="End Date (અંતિમ તારીખ)"
+            />
+          </div>
         </div>
 
         {/* Clear Filters */}
-        {(searchText || filterDate) && (
+        {(searchText || filterStartDate || filterEndDate) && (
           <button 
-            onClick={() => { setSearchText(""); setFilterDate(""); }}
+            onClick={() => { setSearchText(""); setFilterStartDate(""); setFilterEndDate(""); }}
             style={{ 
               background: "none", 
               border: "none", 

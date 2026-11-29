@@ -26,6 +26,8 @@ function MeeshoAds() {
 
   // Search & Filter states
   const [searchText, setSearchText] = useState("");
+  const [filterStartDate, setFilterStartDate] = useState("");
+  const [filterEndDate, setFilterEndDate] = useState("");
   const [filterMonthYear, setFilterMonthYear] = useState(""); // YYYY-MM
   const [filterShop, setFilterShop] = useState("All");
 
@@ -432,8 +434,11 @@ function MeeshoAds() {
           }
         }
 
-        // Date match
+        // Date match (Start Date to End Date range & Month)
         const adDate = new Date(ad.date || ad.createdAt);
+        const adDateStr = adDate.toISOString().slice(0, 10);
+        if (filterStartDate && adDateStr < filterStartDate) return false;
+        if (filterEndDate && adDateStr > filterEndDate) return false;
         if (filterMonthYear) {
           const [fYear, fMonth] = filterMonthYear.split("-");
           if (adDate.getFullYear() !== Number(fYear) || (adDate.getMonth() + 1) !== Number(fMonth)) {
@@ -454,7 +459,7 @@ function MeeshoAds() {
         return true;
       })
       .sort((a, b) => new Date(b.date || b.createdAt) - new Date(a.date || a.createdAt)); // Newest first
-  }, [ads, filterShop, filterMonthYear, searchText]);
+  }, [ads, filterShop, filterStartDate, filterEndDate, filterMonthYear, searchText]);
 
   return (
     <div className="container" style={{ paddingBottom: "40px" }}>
@@ -928,21 +933,45 @@ function MeeshoAds() {
                 />
               </div>
 
+              {/* Start Date */}
+              <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                <label style={{ fontSize: "12px", fontWeight: "600", color: "var(--text-secondary)", whiteSpace: "nowrap" }}>From:</label>
+                <input 
+                  type="date" 
+                  value={filterStartDate}
+                  onChange={(e) => { setFilterStartDate(e.target.value); setFilterMonthYear(""); }}
+                  style={{ height: "38px", fontSize: "13px", padding: "6px 10px" }}
+                  title="Start Date (શરૂઆતની તારીખ)"
+                />
+              </div>
+
+              {/* End Date */}
+              <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                <label style={{ fontSize: "12px", fontWeight: "600", color: "var(--text-secondary)", whiteSpace: "nowrap" }}>To:</label>
+                <input 
+                  type="date" 
+                  value={filterEndDate}
+                  onChange={(e) => { setFilterEndDate(e.target.value); setFilterMonthYear(""); }}
+                  style={{ height: "38px", fontSize: "13px", padding: "6px 10px" }}
+                  title="End Date (અંતિમ તારીખ)"
+                />
+              </div>
+
               {/* Month Filter */}
               <div>
                 <input 
                   type="month" 
                   value={filterMonthYear}
-                  onChange={(e) => setFilterMonthYear(e.target.value)}
+                  onChange={(e) => { setFilterMonthYear(e.target.value); setFilterStartDate(""); setFilterEndDate(""); }}
                   style={{ height: "38px", fontSize: "13px", width: "140px", padding: "6px 10px" }}
                   title="Filter by Month"
                 />
               </div>
 
               {/* Clear filters */}
-              {(searchText || filterMonthYear || filterShop !== "All") && (
+              {(searchText || filterStartDate || filterEndDate || filterMonthYear || filterShop !== "All") && (
                 <button 
-                  onClick={() => { setSearchText(""); setFilterMonthYear(""); setFilterShop("All"); }}
+                  onClick={() => { setSearchText(""); setFilterStartDate(""); setFilterEndDate(""); setFilterMonthYear(""); setFilterShop("All"); }}
                   style={{ 
                     background: "none", 
                     border: "none", 

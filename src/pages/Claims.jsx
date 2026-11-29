@@ -11,6 +11,8 @@ function Claims() {
 
   // Search & Filter states
   const [searchText, setSearchText] = useState("");
+  const [filterStartDate, setFilterStartDate] = useState("");
+  const [filterEndDate, setFilterEndDate] = useState("");
   const [filterStatus, setFilterStatus] = useState(""); // "", "Pending", "Approved", "Rejected"
   const [filterProduct, setFilterProduct] = useState("");
 
@@ -207,6 +209,13 @@ function Claims() {
 
       const effectiveStatus = (o.claimStatus && o.claimStatus !== "No Claim") ? o.claimStatus : "Pending";
 
+      // Date Range Match
+      if (filterStartDate || filterEndDate) {
+        const claimDate = new Date(o.date || o.createdAt).toISOString().slice(0, 10);
+        if (filterStartDate && claimDate < filterStartDate) return false;
+        if (filterEndDate && claimDate > filterEndDate) return false;
+      }
+
       // Status Match
       if (filterStatus && effectiveStatus !== filterStatus) return false;
 
@@ -223,7 +232,7 @@ function Claims() {
 
       return true;
     });
-  }, [orders, selectedShop, filterStatus, filterProduct, searchText]);
+  }, [orders, selectedShop, filterStartDate, filterEndDate, filterStatus, filterProduct, searchText]);
 
   return (
     <div style={{ maxWidth: "1200px", margin: "0 auto", padding: "0 10px" }}>
@@ -341,6 +350,34 @@ function Claims() {
           </div>
 
           <div>
+            <label style={{ fontSize: "12px", fontWeight: "600", color: "var(--text-secondary)", display: "block", marginBottom: "6px" }}>From Date</label>
+            <div style={{ position: "relative" }}>
+              <FaCalendarAlt style={{ position: "absolute", left: "10px", top: "11px", color: "var(--text-muted)", fontSize: "12px" }} />
+              <input
+                type="date"
+                value={filterStartDate}
+                onChange={(e) => setFilterStartDate(e.target.value)}
+                style={{ paddingLeft: "32px", height: "38px", fontSize: "13px" }}
+                title="Start Date (શરૂઆતની તારીખ)"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label style={{ fontSize: "12px", fontWeight: "600", color: "var(--text-secondary)", display: "block", marginBottom: "6px" }}>To Date</label>
+            <div style={{ position: "relative" }}>
+              <FaCalendarAlt style={{ position: "absolute", left: "10px", top: "11px", color: "var(--text-muted)", fontSize: "12px" }} />
+              <input
+                type="date"
+                value={filterEndDate}
+                onChange={(e) => setFilterEndDate(e.target.value)}
+                style={{ paddingLeft: "32px", height: "38px", fontSize: "13px" }}
+                title="End Date (અંતિમ તારીખ)"
+              />
+            </div>
+          </div>
+
+          <div>
             <label style={{ fontSize: "12px", fontWeight: "600", color: "var(--text-secondary)", display: "block", marginBottom: "6px" }}>Claim Status</label>
             <select
               value={filterStatus}
@@ -367,6 +404,35 @@ function Claims() {
               ))}
             </select>
           </div>
+
+          {(searchText || filterStartDate || filterEndDate || filterStatus || filterProduct) && (
+            <div style={{ display: "flex", alignItems: "flex-end" }}>
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchText("");
+                  setFilterStartDate("");
+                  setFilterEndDate("");
+                  setFilterStatus("");
+                  setFilterProduct("");
+                }}
+                style={{
+                  background: "none",
+                  border: "none",
+                  color: "var(--primary)",
+                  fontSize: "13px",
+                  fontWeight: "600",
+                  cursor: "pointer",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "4px",
+                  height: "38px"
+                }}
+              >
+                <FaTimes /> Clear
+              </button>
+            </div>
+          )}
         </div>
       </div>
 

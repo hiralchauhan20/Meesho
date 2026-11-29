@@ -107,7 +107,8 @@ function Ledger() {
   const [filterShop, setFilterShop] = useState(initialShopParam);
   const [filterPlatform, setFilterPlatform] = useState(initialPlatformParam);
   const [filterProduct, setFilterProduct] = useState("");
-  const [filterDate, setFilterDate] = useState("");
+  const [filterStartDate, setFilterStartDate] = useState("");
+  const [filterEndDate, setFilterEndDate] = useState("");
   const [filterStatus, setFilterStatus] = useState("");
   const [filterCourier, setFilterCourier] = useState("");
   const [filterCustomerState, setFilterCustomerState] = useState("");
@@ -1892,10 +1893,11 @@ function Ledger() {
           if (orderPlatform && orderPlatform !== filterPlatform.trim().toLowerCase()) return false;
         }
       }
-      // Date filter
-      if (filterDate) {
+      // Date filter (Start Date to End Date range)
+      if (filterStartDate || filterEndDate) {
         const orderDate = new Date(o.date || o.createdAt).toISOString().slice(0, 10);
-        if (orderDate !== filterDate) return false;
+        if (filterStartDate && orderDate < filterStartDate) return false;
+        if (filterEndDate && orderDate > filterEndDate) return false;
       }
       // Status filter
       if (filterStatus && (o.paymentStatus || "Pending") !== filterStatus) return false;
@@ -1921,7 +1923,7 @@ function Ledger() {
       }
       return true;
     });
-  }, [orders, filterShop, filterPlatform, filterDate, filterStatus, filterProduct, filterCourier, filterCustomerState, filterOrderNo]);
+  }, [orders, filterShop, filterPlatform, filterStartDate, filterEndDate, filterStatus, filterProduct, filterCourier, filterCustomerState, filterOrderNo]);
 
   // Stats for filtered results
   const filteredStats = useMemo(() => {
@@ -2041,12 +2043,13 @@ function Ledger() {
     return { totalClaims, pendingClaims, approvedClaims, rejectedClaims, approvedAmount };
   }, [orders]);
 
-  const hasFilter = (filterShop && filterShop !== "All") || (filterPlatform && filterPlatform !== "All") || filterDate || filterStatus || filterProduct || filterCourier || filterCustomerState || filterOrderNo.trim();
+  const hasFilter = (filterShop && filterShop !== "All") || (filterPlatform && filterPlatform !== "All") || filterStartDate || filterEndDate || filterStatus || filterProduct || filterCourier || filterCustomerState || filterOrderNo.trim();
   const clearFilters = () => {
     setFilterShop("All");
     setFilterPlatform("All");
     setFilterProduct("");
-    setFilterDate("");
+    setFilterStartDate("");
+    setFilterEndDate("");
     setFilterStatus("");
     setFilterCourier("");
     setFilterCustomerState("");
@@ -2172,18 +2175,32 @@ function Ledger() {
             </select>
           </div>
 
-          {/* Date Filter */}
+          {/* Start Date Filter */}
           <div>
-            <label style={{ fontSize: "12px", fontWeight: "600", color: "var(--text-secondary)", display: "block", marginBottom: "6px" }}>Order Date</label>
+            <label style={{ fontSize: "12px", fontWeight: "600", color: "var(--text-secondary)", display: "block", marginBottom: "6px" }}>From Date</label>
             <div style={{ position: "relative" }}>
               <FaCalendarAlt style={{ position: "absolute", left: "10px", top: "11px", color: "var(--text-muted)", fontSize: "12px" }} />
               <input
                 type="date"
-                value={filterDate}
-                onChange={(e) => setFilterDate(e.target.value)}
-                max={new Date().toISOString().slice(0, 10)}
+                value={filterStartDate}
+                onChange={(e) => setFilterStartDate(e.target.value)}
                 style={{ paddingLeft: "32px", paddingRight: "12px", height: "38px", fontSize: "13px" }}
-                title="Filter by Date"
+                title="Start Date (શરૂઆતની તારીખ)"
+              />
+            </div>
+          </div>
+
+          {/* End Date Filter */}
+          <div>
+            <label style={{ fontSize: "12px", fontWeight: "600", color: "var(--text-secondary)", display: "block", marginBottom: "6px" }}>To Date</label>
+            <div style={{ position: "relative" }}>
+              <FaCalendarAlt style={{ position: "absolute", left: "10px", top: "11px", color: "var(--text-muted)", fontSize: "12px" }} />
+              <input
+                type="date"
+                value={filterEndDate}
+                onChange={(e) => setFilterEndDate(e.target.value)}
+                style={{ paddingLeft: "32px", paddingRight: "12px", height: "38px", fontSize: "13px" }}
+                title="End Date (અંતિમ તારીખ)"
               />
             </div>
           </div>

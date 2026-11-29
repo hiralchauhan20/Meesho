@@ -20,7 +20,7 @@ export const addPayment = async (req, res) => {
       shopName: shopName.trim(),
       shopPlatform: shopPlatform || "Meesho",
       paymentMethod: "UPI",
-      upiApp: upiApp ? upiApp.trim() : "UPI",
+      upiApp: upiApp ? upiApp.trim() : "Bank UPI",
       referenceId: referenceId ? referenceId.trim() : "",
       bankName: bankName ? bankName.trim() : "",
       note: note ? note.trim() : "",
@@ -85,7 +85,7 @@ export const updatePayment = async (req, res) => {
       updateData.date = new Date(req.body.date);
     }
     if (req.body.upiApp !== undefined) {
-      updateData.upiApp = req.body.upiApp ? req.body.upiApp.trim() : "UPI";
+      updateData.upiApp = req.body.upiApp ? req.body.upiApp.trim() : "Bank UPI";
     }
 
     const payment = await Payment.findOneAndUpdate(

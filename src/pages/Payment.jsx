@@ -29,7 +29,7 @@ function Payment() {
   const [shopName, setShopName] = useState("");
   const [amount, setAmount] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("UPI");
-  const [upiApp, setUpiApp] = useState("UPI");
+  const [upiApp, setUpiApp] = useState("Bank UPI");
   const [submitting, setSubmitting] = useState(false);
 
   // Search & Filter states
@@ -44,7 +44,7 @@ function Payment() {
   const [editShopName, setEditShopName] = useState("");
   const [editAmount, setEditAmount] = useState("");
   const [editPaymentMethod, setEditPaymentMethod] = useState("UPI");
-  const [editUpiApp, setEditUpiApp] = useState("UPI");
+  const [editUpiApp, setEditUpiApp] = useState("Bank UPI");
 
   // Delete Modal State
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
@@ -132,7 +132,7 @@ function Payment() {
           shopName: shopName.trim(),
           shopPlatform,
           paymentMethod: "UPI",
-          upiApp: upiApp.trim() || "UPI",
+          upiApp: "Bank UPI",
           referenceId: "",
           bankName: "",
           note: ""
@@ -163,7 +163,7 @@ function Payment() {
     setEditShopName(p.shopName || "");
     setEditAmount(String(p.amount || ""));
     setEditPaymentMethod("UPI");
-    setEditUpiApp(p.upiApp || "UPI");
+    setEditUpiApp(p.upiApp || "Bank UPI");
   };
 
   // Submit Edit
@@ -191,7 +191,7 @@ function Payment() {
           shopPlatform,
           amount: Number(editAmount),
           paymentMethod: "UPI",
-          upiApp: editUpiApp || "UPI"
+          upiApp: "Bank UPI"
         })
       });
 
@@ -326,7 +326,7 @@ function Payment() {
       `"${(p.shopName || "").replace(/"/g, '""')}"`,
       p.amount || 0,
       `"UPI"`,
-      `"${(p.upiApp || "UPI").replace(/"/g, '""')}"`
+      `"${(p.upiApp || "Bank UPI").replace(/"/g, '""')}"`
     ]);
 
     const csvContent = "data:text/csv;charset=utf-8," + [headers.join(","), ...rows.map(e => e.join(","))].join("\n");
@@ -594,24 +594,26 @@ function Payment() {
             />
           </div>
 
-          {/* Payment Method - UPI App */}
+          {/* Payment Mode */}
           <div>
             <label style={{ fontSize: "12px", fontWeight: "600", color: "var(--text-secondary)", display: "block", marginBottom: "6px" }}>
-              Payment Mode (માત્ર UPI) ⚡
+              Payment Mode
             </label>
-            <select
-              value={upiApp}
-              onChange={(e) => setUpiApp(e.target.value)}
-              style={{ width: "100%", height: "38px", fontWeight: "600", color: "var(--primary)" }}
-            >
-              <option value="UPI">⚡ UPI</option>
-              <option value="PhonePe">📱 PhonePe UPI</option>
-              <option value="Google Pay">🟢 Google Pay (GPay)</option>
-              <option value="Paytm">🔵 Paytm UPI</option>
-              <option value="BHIM UPI">🇮🇳 BHIM UPI</option>
-              <option value="Bank UPI">🏦 Bank UPI / NetBanking</option>
-              <option value="Other UPI">⚡ Other UPI</option>
-            </select>
+            <div style={{
+              height: "38px",
+              display: "flex",
+              alignItems: "center",
+              padding: "0 12px",
+              background: "rgba(16, 185, 129, 0.12)",
+              border: "1px solid rgba(16, 185, 129, 0.3)",
+              borderRadius: "8px",
+              fontWeight: "700",
+              fontSize: "13px",
+              color: "#10b981",
+              userSelect: "none"
+            }}>
+              ⚡ UPI • Bank UPI
+            </div>
           </div>
 
           {/* Submit Button */}
@@ -816,7 +818,7 @@ function Payment() {
                           alignItems: "center",
                           gap: "5px"
                         }}>
-                          ⚡ UPI {item.upiApp && item.upiApp !== "UPI" ? `• ${item.upiApp}` : ""}
+                          ⚡ UPI • Bank UPI
                         </span>
                       </td>
 
@@ -965,21 +967,23 @@ function Payment() {
 
                 <div>
                   <label style={{ fontSize: "12px", fontWeight: "600", color: "var(--text-secondary)", display: "block", marginBottom: "6px" }}>
-                    Payment Mode (માત્ર UPI) ⚡
+                    Payment Mode
                   </label>
-                  <select
-                    value={editUpiApp}
-                    onChange={(e) => setEditUpiApp(e.target.value)}
-                    style={{ width: "100%", height: "38px", fontWeight: "600", color: "var(--primary)" }}
-                  >
-                    <option value="UPI">⚡ UPI</option>
-                    <option value="PhonePe">📱 PhonePe UPI</option>
-                    <option value="Google Pay">🟢 Google Pay (GPay)</option>
-                    <option value="Paytm">🔵 Paytm UPI</option>
-                    <option value="BHIM UPI">🇮🇳 BHIM UPI</option>
-                    <option value="Bank UPI">🏦 Bank UPI / NetBanking</option>
-                    <option value="Other UPI">⚡ Other UPI</option>
-                  </select>
+                  <div style={{
+                    height: "38px",
+                    display: "flex",
+                    alignItems: "center",
+                    padding: "0 12px",
+                    background: "rgba(16, 185, 129, 0.12)",
+                    border: "1px solid rgba(16, 185, 129, 0.3)",
+                    borderRadius: "8px",
+                    fontWeight: "700",
+                    fontSize: "13px",
+                    color: "#10b981",
+                    userSelect: "none"
+                  }}>
+                    ⚡ UPI • Bank UPI
+                  </div>
                 </div>
               </div>
 

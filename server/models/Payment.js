@@ -32,7 +32,7 @@ const paymentSchema = new mongoose.Schema(
     },
     upiApp: {
       type: String,
-      default: "UPI", // e.g. PhonePe, GPay, Paytm, BHIM, Bank UPI
+      default: "Bank UPI",
       trim: true,
     },
     referenceId: {
